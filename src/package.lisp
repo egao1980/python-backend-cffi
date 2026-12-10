@@ -147,6 +147,13 @@
    #:python-module-not-found-cause
    #:python-class-undefined
    #:python-class-undefined-name
+   ;; CLOS classes as Python types (#17)
+   #:py-export-class
+   #:find-python-type
+   #:python-type-mro-conflict
+   #:python-type-mro-conflict-class
+   #:python-type-mro-conflict-bases
+   #:python-type-mro-conflict-cause
    #:*lisp-module-package*
    ;; component
    #:cffi-python

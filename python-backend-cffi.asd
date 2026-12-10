@@ -34,6 +34,7 @@
                (:file "lisp-module")
                (:file "modules")
                (:file "classes")
+               (:file "clos-types")
                (:file "component"))
   :in-order-to ((test-op (test-op "python-backend-cffi/tests")))
   :properties
@@ -81,6 +82,7 @@
                (:file "buffer-test")
                (:file "module-test")
                (:file "class-test")
+               (:file "clos-type-test")
                (:file "readme-test")
                (:file "threads-test")
                (:module "async"
