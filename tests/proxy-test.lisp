@@ -154,8 +154,14 @@ class PbcDel:
         global pbc_deleted
         pbc_deleted += 1
 ")
-    (bt2:join-thread (bt2:make-thread (lambda () (py:py-exec "x = PbcDel(); del x"))))
-    (ok (eql (py:py-eval "pbc_deleted") 1) "__del__ ran on a Lisp thread")
+    (format t "~&;; C stack here: ~{~A~^ ~}~%" (multiple-value-list (py::%native-stack-region)))
+    (py:py-exec "x = PbcDel(); del x")
+    (ok (eql (py:py-eval "pbc_deleted") 1) "__del__ ran on this thread")
+    (bt2:join-thread (bt2:make-thread (lambda ()
+                                        (format t "~&;; C stack on a thread: ~{~A~^ ~}~%"
+                                                (multiple-value-list (py::%native-stack-region)))
+                                        (py:py-exec "x = PbcDel(); del x"))))
+    (ok (eql (py:py-eval "pbc_deleted") 2) "__del__ ran on a Lisp thread")
     (let ((base (py::handle-count)))
       (bt2:join-thread (bt2:make-thread (lambda () (dotimes (i 20) (py:py-call "id" (make-instance 'pbc-point))))))
       (ok (= (py::handle-count) base) "proxies freed on the Lisp thread that dropped them"))))

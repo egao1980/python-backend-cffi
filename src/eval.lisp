@@ -36,6 +36,8 @@
     (let ((runtime (detect-runtime info library dir)))
       (with-float-traps-masked
         (initialize-interpreter runtime)
+        ;; The initialising thread too (Linux: SBCL's main thread stack).
+        (%report-native-stack runtime)
         ;; GIL held here.
         (setf *main-dict* (%module-dict-unchecked "__main__")
               *builtins-dict* (%module-dict-unchecked "builtins"))

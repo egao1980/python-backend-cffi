@@ -57,10 +57,10 @@
       (when (< start sp end)
         (values start (- end start))))))
 
-(defun %report-native-stack ()
+(defun %report-native-stack (&optional (runtime *runtime*))
   (multiple-value-bind (start size) (%native-stack-region)
     (when start
-      (set-thread-stack-limits *runtime* start size))))
+      (set-thread-stack-limits runtime start size))))
 
 (defun %call-with-python (function)
   (unless (current-runtime)
