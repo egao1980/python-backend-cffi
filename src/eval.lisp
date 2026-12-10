@@ -90,14 +90,24 @@ The GIL is released on return: any Lisp thread may call Python."
             nil)))
       (%start dir))))
 
+(defvar *stop-python-hooks* '()
+  "Functions of no arguments STOP-PYTHON calls first, while the interpreter
+still runs (the async loop stops here). An error in one is warned.")
+
+(defun %run-stop-hooks ()
+  (dolist (hook *stop-python-hooks*)
+    (handler-case (funcall hook)
+      (error (e) (warn "stop-python hook ~S failed: ~A" hook e)))))
+
 (defun stop-python ()
   "Finalize the interpreter. → T if one ran. Final for practical purposes:
 CPython does not re-initialise reliably (extension modules such as numpy keep
 state), so START-PYTHON afterwards signals PYTHON-FINALIZED. Wrappers made
-before are stale."
+before are stale. *STOP-PYTHON-HOOKS* run first."
   (bt2:with-recursive-lock-held (*lifecycle-lock*)
     (let ((runtime (current-runtime)))
       (when runtime
+        (%run-stop-hooks)
         (with-float-traps-masked
           (%py-gilstate-ensure)
           (%drain-releases)

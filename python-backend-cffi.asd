@@ -35,8 +35,33 @@
                (:file "component"))
   :in-order-to ((test-op (test-op "python-backend-cffi/tests"))))
 
+(defsystem "python-backend-cffi/async"
+  :description "asyncio <-> stack promises (event-protocol) for python-backend-cffi"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :depends-on ("python-backend-cffi"
+               (:version "event-protocol" "0.7.0")
+               "event-protocol/promises"
+               (:version "cl-stack-executors" "0.2.0")
+               "blackbird"
+               "bordeaux-threads")
+  :pathname "src/async"
+  :serial t
+  :components ((:file "package")
+               (:file "conditions")
+               (:file "loop")
+               (:file "promise")
+               (:file "awaitable")
+               (:file "iteration"))
+  :in-order-to ((test-op (test-op "python-backend-cffi/tests"))))
+
 (defsystem "python-backend-cffi/tests"
-  :depends-on ("python-backend-cffi" "buffer-protocol" "cffi" "rove" "bordeaux-threads" "trivial-garbage" "float-features")
+  ;; One interpreter per process, so one system, run in file order: the core
+  ;; suite, the async suite (own package), then the final stop-python.
+  :depends-on ("python-backend-cffi" "python-backend-cffi/async"
+               "buffer-protocol" "cffi" "rove" "bordeaux-threads" "trivial-garbage" "float-features"
+               "event-protocol" "event-protocol/promises" "cl-stack-executors"
+               "event-backend-libuv" "blackbird")
   :pathname "tests"
   :serial t
   :components ((:file "package")
@@ -50,7 +75,17 @@
                (:file "iteration-test")
                (:file "context-test")
                (:file "buffer-test")
-               (:file "threads-test"))
+               (:file "threads-test")
+               (:module "async"
+                :serial t
+                :components ((:file "package")
+                             (:file "await-test")
+                             (:file "awaitable-test")
+                             (:file "cancel-test")
+                             (:file "iteration-test")
+                             (:file "stack-test")
+                             (:file "echo-test")))
+               (:file "final-test"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "Tests failed: ~A" (component-name c)))))

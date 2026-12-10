@@ -290,8 +290,9 @@ the condition that left the body, or NIL (a non-local exit)."
               exception
               (%py-object-get-attr-string exception "__traceback__")))))
 
-(defun %call-exit (exit condition)
-  "EXIT(type, value, traceback) for CONDITION (see %EXIT-ARGUMENTS). → its truth."
+(defun %exit-result (exit condition)
+  "EXIT(type, value, traceback) for CONDITION (see %EXIT-ARGUMENTS). → its
+result, a PYTHON-OBJECT (an awaitable for __aexit__)."
   (with-python
     (with-object-pointer (function exit)
       (let ((items (%exit-arguments condition)))
@@ -300,8 +301,37 @@ the condition that left the body, or NIL (a non-local exit)."
           (%raise-python-error))
         (%with-ref (args (%check-new (%py-tuple-new 3)))
           (loop for p in items for i from 0 do (%py-tuple-set-item args i p)) ; steals
-          (%with-ref (result (%check-new (%py-object-call function args (cffi:null-pointer))))
-            (= 1 (%check-status (%py-object-is-true result)))))))))
+          (wrap-pointer (%check-new (%py-object-call function args (cffi:null-pointer)))))))))
+
+(defun %call-exit (exit condition)
+  "EXIT(type, value, traceback) for CONDITION. → its truth."
+  (let ((result (%exit-result exit condition)))
+    (unwind-protect (py-true-p result)
+      (py-release result))))
+
+(defun %call-with-context (manager function enter call-exit exit-name)
+  "The body of `with` / `async with`: ENTER (object) → the value for FUNCTION;
+CALL-EXIT (exit condition) → true to suppress. EXIT-NAME: \"__exit__\" or
+\"__aexit__\". See CALL-WITH-PYTHON-CONTEXT."
+  (let* ((object (with-python (wrap-pointer (%object-ref manager))))
+         (exit (py-attr object exit-name :raw t))
+         (value (funcall enter object))
+         (exited nil))
+    (block context
+      (unwind-protect
+           (multiple-value-prog1
+               (handler-bind ((error (lambda (c)
+                                       (unless exited
+                                         (setf exited t)
+                                         (when (funcall call-exit exit c)
+                                           (return-from context nil))))))
+                 (funcall function value))
+             (unless exited
+               (setf exited t)
+               (funcall call-exit exit :normal)))
+        (unless exited
+          (setf exited t)
+          (funcall call-exit exit nil))))))
 
 (defun call-with-python-context (manager function)
   "Python's `with MANAGER as x:` (MANAGER a designator). FUNCTION gets
@@ -312,25 +342,9 @@ error as lisp.LispError; a true result suppresses the error (→ NIL). If an
 outer handler then resumes the body through a restart, the context stays
 exited. Any other non-local exit (THROW, RETURN-FROM …): __exit__ gets a
 lisp.LispUnwind, its result is ignored, the exit continues."
-  (let* ((object (with-python (wrap-pointer (%object-ref manager))))
-         (exit (py-attr object "__exit__" :raw t))
-         (value (py-method object "__enter__"))
-         (exited nil))
-    (block context
-      (unwind-protect
-           (multiple-value-prog1
-               (handler-bind ((error (lambda (c)
-                                       (unless exited
-                                         (setf exited t)
-                                         (when (%call-exit exit c)
-                                           (return-from context nil))))))
-                 (funcall function value))
-             (unless exited
-               (setf exited t)
-               (%call-exit exit :normal)))
-        (unless exited
-          (setf exited t)
-          (%call-exit exit nil))))))
+  (%call-with-context manager function
+                     (lambda (object) (py-method object "__enter__"))
+                     #'%call-exit "__exit__"))
 
 (defmacro with-python-context (bindings &body body)
   "Python's `with`: BINDINGS ((var manager) ...) enter in order (nested, as

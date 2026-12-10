@@ -276,3 +276,122 @@ Open: #11 (new); from P2: #7, #8; from P1: #3, #4.
 - Rove keeps the values of forms inside `ok`: Python objects made only for a check hold
   references until the run ends. Bind and `py-release` them in lifetime tests.
 - `PYTHON_BACKEND_CFFI_NUMPY=1` is set on every CI leg.
+
+## P4: async (2026-12-10)
+
+PR #12. Done:
+
+- System `python-backend-cffi/async` (package `python-backend-cffi/async`, nick `py-async`),
+  `src/async/`: depends on the core, event-protocol >= 0.7.0 (`event-protocol/promises`),
+  cl-stack-executors >= 0.2.0, blackbird. The core gained no event-loop dependency, only
+  `*stop-python-hooks*` (run first by `stop-python`) and `%call-with-context` (shared by
+  `with` / `async with`; `%exit-result` returns `__exit__`'s raw result).
+- Loop (`loop.lisp`): Python module `lisp.aio` made on first use (source in
+  `*helper-source*`): `Runner` (owned: `threading.Thread` `lisp-asyncio` running
+  `run_forever`; or a caller's loop), `submit`, `would_block`, `lisp_future`, `settle`,
+  `async_function`, classes `lisp.Promise`, `lisp.AsyncIterator`, `lisp.LispTimeoutError`.
+  `asyncio-loop`, `use-asyncio-loop`, `stop-asyncio-loop`, `*stop-timeout*` (5 s).
+  Stop hook: cancel pending tasks (wait `*stop-timeout*`), `shutdown_asyncgens`,
+  `shutdown_default_executor`, stop, join, close; then the own executor shuts down
+  (`:wait nil :cancel-futures t`). `pa::*last-stop*` = (cancelled joined).
+- Python → Lisp (`promise.lisp`): `(py-promise aw &key loop backend token)` → `make-promise`
+  promise; `submit` = `run_coroutine_threadsafe` on the awaitable's loop (an asyncio Future's
+  own loop, else ours; concurrent Futures as they are); done callback (a Lisp callable, asyncio
+  thread) reads `cf.result()` with the caller's `*convert*`. `cancel-promise` → `cf.cancel()`.
+  Python cancel → `python-task-cancelled`, token cancelled (`request-cancel-on-loop` with
+  `:loop`). `(py-await aw &key timeout)` = `wait-promise`; timeout cancels the task;
+  `py-await-on-loop-thread` when the current thread runs the target loop
+  (`asyncio._get_running_loop()`). A Lisp promise is waited on directly.
+- Lisp → Python (`awaitable.lisp`): every Lisp result travels in a `concurrent.futures.Future`
+  settled from any Lisp thread, wrapped as `lisp.Promise` (`__await__` = `asyncio.wrap_future`:
+  any running loop). `py-awaitable` (generic: Blackbird promise via `on-settled`, executor
+  future via `future-add-done-callback`), and `lisp-to-python` methods for both.
+  `(py-async-function fn &key name doc executor loop backend)`: `async def` calling
+  `start(*args, **kwargs)` (a Lisp callable) that submits the body to `*async-executor*`
+  (default: own 16-thread pool) with `*cancel-token*` bound. Python cancel → token cancelled,
+  queued body dropped (`future-cancel`).
+- Errors: condition → `lisp.LispError` (await-timeout → `lisp.LispTimeoutError`, also a
+  `TimeoutError`; `python-error` → its own exception; `event-canceled` → `cancel()`); back
+  through `py-await` the core's `%fetch-python-error` re-signals the original (`eq`).
+- Iteration / context (`iteration.lisp`): `py-async-iterator` (closure, `:close` awaits
+  `aclose()`), `do-python-async`, `py-async-generator` (Python-side `lisp.AsyncIterator`, step
+  = a `py-async-function`), `with-python-async-context` / `call-with-python-async-context`.
+- Conditions: `python-task-cancelled` (`event-canceled` + `python-backend-error`),
+  `py-await-on-loop-thread`, `asyncio-loop-error`.
+- Tests: one test system, file order = core, `tests/async/` (package
+  `python-backend-cffi/async/tests`), `tests/final-test.lisp` (stop-python, checks the loop
+  stop). 22 async tests, 98 assertions; every wait has a timeout. Real stack backend:
+  `event-backend-libuv` (gather of 100 promises, task group cancelling Python siblings).
+
+Stack change: event-protocol 0.7.0 `on-settled` (thread-safe non-blocking observer of a
+`make-promise` promise; others via `wake-call` on `:loop`). egao1980/event-protocol#42,
+CI 48462654710 green (3 OS + ECL), publish run 48463643790, `cl-repo info
+event-protocol:0.7.0` confirmed.
+
+Evidence, local (macOS arm64, SBCL 2.6.11, one process each, sequential,
+`PYTHON_BACKEND_CFFI_NUMPY=1`): core 416 + async 98 + final 12 assertions, all green.
+
+```
+3.13:  All 3 tests passed; Python 3.13.18 (PYTHON-3.13)
+3.14:  All 3 tests passed; Python 3.14.10 (PYTHON-3.14)
+3.15:  All 3 tests passed; Python 3.15.2 (PYTHON-3.15)
+3.14t: All 3 tests passed; Python 3.14.10 (PYTHON-3.14T)
+3.15t: All 3 tests passed; Python 3.15.2 (PYTHON-3.15T)
+```
+
+Repeat runs, local: 3.14t × 3 and 3.13 × 3 more, all green (no flakes). Timings on every
+run: gather of 100 × 0.2 s sleeps 0.20–0.24 s (Python side and Lisp side); 8 blocking 0.2 s
+bodies in parallel 0.20 s.
+
+CI, PR #12 head (run 48464862139), all 8 legs green, 526 assertions each, async + final
+suites run on every leg:
+
+```
+ubuntu   3.13 / 3.14 / 3.15 / 3.14t / 3.15t
+ubuntu   3.14 (three-OS leg)
+macOS    3.14 (self-hosted arm64)
+windows  3.14 (libuv + asyncio echo server pass on Windows too)
+```
+
+Failed first: runs 48464097959, 48464439301 — CI resolved only 15 packages (none of the
+async deps), so event-protocol came from the client's tree (0.5.0). Cause: the primary named
+the test systems through `(test-op (load-op …))`; CI's install doesn't follow that
+(cl-repository#398). Fix: one test system named by `(test-op (test-op …))`.
+`client-tree: install` added to the workflow on the way (harmless; did not fix it alone).
+
+Deviations from the plan:
+
+- Python awaitables of Lisp work are `lisp.Promise` over a `concurrent.futures.Future`
+  (`asyncio.wrap_future` at await time), not an `asyncio.Future` on the backend loop: works
+  from any loop with no loop affinity, and settling is thread-safe without
+  `call_soon_threadsafe`. `isinstance(x, asyncio.Future)` is false; `await`, `gather`,
+  `wait_for` work.
+- Lisp generators → Python: a Python-side `lisp.AsyncIterator` class (step = a Lisp
+  coroutine function), not `am_aiter` / `am_anext` slots: the step must run on an executor
+  and be awaited, which a C slot can't express without an awaitable type of its own.
+- `define-python-async-function`: not built (needs a load-time story): #13.
+- Tests folded into one system (Python starts once per process; CI's resolver, #398).
+- `py-await :timeout` also cancels the task (as `asyncio.wait_for`).
+- No `:asyncio-loop` per call: one default loop (ours or `use-asyncio-loop`'s); an asyncio
+  Future runs on its own loop anyway.
+- A promise's first value only goes to Python.
+
+Open: #13, #14 (nesting bounded by the pool size); cl-repository#398; from P3: #11; P2: #7,
+#8; P1: #3, #4. asdf-python 0.4.0 is published now (#4 can proceed; the lock picks 0.4.0).
+
+## What P5 needs to know
+
+- Async is a separate system; P5 module wrappers stay in the core. A wrapped `async def`
+  returns a coroutine (`python-object`): callers `py-await` it, nothing else needed. If P5
+  wants async-aware wrappers (`define-python-module` emitting `py-await` calls), make that
+  optional and in the async system (or a `/async` sub-feature), not a core dependency.
+- Subclassing from Lisp (P5 item 2): an `async def` method implemented in Lisp is
+  `py-async-function`'s result put in the class dict (it is a plain Python function, so it
+  binds as a method; self arrives as the first argument).
+- `lisp-to-python` has methods for `blackbird:promise` and `cl-stack-executors:future`
+  once the async system is loaded; `py-proxy` still proxies them.
+- New tests: add files to the core part of `python-backend-cffi/tests` before `tests/async/`;
+  `final-test.lisp` must stay the last component. Helpers: `with-python-test`; async ones in
+  `tests/async/package.lisp` (`with-async-test`, `wait-for`, `flag`).
+- `*stop-python-hooks*` exists for anything else that must run before finalize.
+- `lisp.aio` is the place for Python-side helper code (one source string, exec'd on first use).

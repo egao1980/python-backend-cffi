@@ -13,6 +13,8 @@ jobs:
     uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
     with:
       uv: "true"
+      # The client's tree carries an older event-protocol; the async system needs 0.7.0.
+      client-tree: install
       env: |
         PYTHON_BACKEND_CFFI_PYTHON=3.14
         PYTHON_BACKEND_CFFI_NUMPY=1
@@ -27,6 +29,7 @@ jobs:
     uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
     with:
       uv: "true"
+      client-tree: install
       os-json: '["ubuntu-latest"]'
       env: |
         PYTHON_BACKEND_CFFI_PYTHON=${{ matrix.python }}

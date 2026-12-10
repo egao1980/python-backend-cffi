@@ -10,6 +10,7 @@
    #:free-threaded-p
    #:current-runtime
    #:restart-python
+   #:*stop-python-hooks*
    ;; runtimes (detector)
    #:python-runtime
    #:free-threaded
