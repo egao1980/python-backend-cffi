@@ -1,5 +1,5 @@
 (defsystem "python-backend-cffi"
-  :version "0.1.0"
+  :version "0.1.1"
   :description "Embedded CPython for Common Lisp through CFFI, in the venv asdf-python made: 3.13, 3.14, 3.15 and free-threaded builds, no C compiler"
   :author "Nikolai Matiushev"
   :license "MIT"
