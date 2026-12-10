@@ -43,7 +43,7 @@
           (let ((def (cffi:foreign-alloc '(:struct py-method-def))))
             (cffi:with-foreign-slots ((name meth flags doc) def (:struct py-method-def))
               (setf name (cffi:foreign-string-alloc (car key) :encoding :utf-8)
-                    meth (cffi:callback %lisp-function-call)
+                    meth (python-callback %lisp-function-call)
                     flags +meth-varargs-keywords+
                     doc (if (cdr key)
                             (cffi:foreign-string-alloc (cdr key) :encoding :utf-8)
@@ -51,7 +51,7 @@
             (setf (gethash key *method-defs*) def))))))
 
 (defun %default-function-name (function)
-  (let ((name (sb-kernel:%fun-name function)))
+  (let ((name (host-function-name *host* function)))
     (if (and name (symbolp name))
         (substitute #\_ #\- (string-downcase (symbol-name name)))
         "lambda")))
@@ -140,10 +140,10 @@ counterpart: a list or hash table stays shared, not copied."
              (not (and (> (length name) 1) (string= "__" name :end2 2))))
     (let ((class (class-of object))
           (wanted (substitute #\- #\_ name)))
-      (unless (sb-mop:class-finalized-p class)
-        (sb-mop:finalize-inheritance class))
+      (unless (c2mop:class-finalized-p class)
+        (c2mop:finalize-inheritance class))
       (find-if (lambda (slot) (string-equal wanted (symbol-name slot)))
-               (mapcar #'sb-mop:slot-definition-name (sb-mop:class-slots class))))))
+               (mapcar #'c2mop:slot-definition-name (c2mop:class-slots class))))))
 
 (defun %no-attribute (object name)
   (%python-raise :attribute-error
@@ -321,7 +321,7 @@ counterpart: a list or hash table stays shared, not copied."
 (define-python-callback %proxy-call :pointer ((self :pointer) (args :pointer) (kwargs :pointer))
   (%call-lisp (%proxy-object self) args kwargs))
 
-(cffi:defcallback %proxy-dealloc :void ((self :pointer))
+(define-foreign-callback %proxy-dealloc :void ((self :pointer))
   ;; No Python calls but freeing; nothing here signals in practice.
   (let ((id (%proxy-handle self)))
     (when (plusp id)
@@ -354,25 +354,25 @@ counterpart: a list or hash table stays shared, not copied."
          (base (%check-new
                 (%py-type-from-spec-with-bases
                  (%type-spec "lisp.Object" (- 8) (logior flags +py-tpflags-basetype+)
-                             (list (cons +py-tp-dealloc+ (cffi:callback %proxy-dealloc))
+                             (list (cons +py-tp-dealloc+ (python-callback %proxy-dealloc))
                                    (cons +py-tp-doc+ (cffi:foreign-string-alloc
                                                       "A Lisp object held by Python (a handle)."))
-                                   (cons +py-tp-repr+ (cffi:callback %proxy-repr))
-                                   (cons +py-tp-str+ (cffi:callback %proxy-str))
-                                   (cons +py-tp-hash+ (cffi:callback %proxy-hash))
-                                   (cons +py-tp-richcompare+ (cffi:callback %proxy-richcompare))
-                                   (cons +py-tp-getattro+ (cffi:callback %proxy-getattro))
-                                   (cons +py-tp-setattro+ (cffi:callback %proxy-setattro))
-                                   (cons +py-mp-length+ (cffi:callback %proxy-length))
-                                   (cons +py-mp-subscript+ (cffi:callback %proxy-getitem))
-                                   (cons +py-mp-ass-subscript+ (cffi:callback %proxy-setitem))
-                                   (cons +py-tp-iter+ (cffi:callback %proxy-iter))
-                                   (cons +py-nb-bool+ (cffi:callback %proxy-bool))))
+                                   (cons +py-tp-repr+ (python-callback %proxy-repr))
+                                   (cons +py-tp-str+ (python-callback %proxy-str))
+                                   (cons +py-tp-hash+ (python-callback %proxy-hash))
+                                   (cons +py-tp-richcompare+ (python-callback %proxy-richcompare))
+                                   (cons +py-tp-getattro+ (python-callback %proxy-getattro))
+                                   (cons +py-tp-setattro+ (python-callback %proxy-setattro))
+                                   (cons +py-mp-length+ (python-callback %proxy-length))
+                                   (cons +py-mp-subscript+ (python-callback %proxy-getitem))
+                                   (cons +py-mp-ass-subscript+ (python-callback %proxy-setitem))
+                                   (cons +py-tp-iter+ (python-callback %proxy-iter))
+                                   (cons +py-nb-bool+ (python-callback %proxy-bool))))
                  (cffi:null-pointer))))
          (callable (%check-new
                     (%py-type-from-spec-with-bases
                      (%type-spec "lisp.Function" 0 flags
-                                 (list (cons +py-tp-call+ (cffi:callback %proxy-call))))
+                                 (list (cons +py-tp-call+ (python-callback %proxy-call))))
                      base))))
     (setf *proxy-type* base
           *function-proxy-type* callable
@@ -380,13 +380,13 @@ counterpart: a list or hash table stays shared, not copied."
           (%check-new
            (%py-type-from-spec-with-bases
             (%type-spec "lisp.Iterator" 0 flags
-                        (list (cons +py-tp-iter+ (cffi:callback %iterator-iter))
-                              (cons +py-tp-iternext+ (cffi:callback %iterator-next))))
+                        (list (cons +py-tp-iter+ (python-callback %iterator-iter))
+                              (cons +py-tp-iternext+ (python-callback %iterator-next))))
             base))
           *buffer-proxy-type*
           (%check-new
            (%py-type-from-spec-with-bases
             (%type-spec "lisp.Buffer" 0 flags
-                        (list (cons +py-bf-getbuffer+ (cffi:callback %buffer-getbuffer))
-                              (cons +py-bf-releasebuffer+ (cffi:callback %buffer-releasebuffer))))
+                        (list (cons +py-bf-getbuffer+ (python-callback %buffer-getbuffer))
+                              (cons +py-bf-releasebuffer+ (python-callback %buffer-releasebuffer))))
             base)))))

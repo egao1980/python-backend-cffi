@@ -1,8 +1,3 @@
-;;; SBCL internals (stack bounds, non-local exits) on x86-64 and arm64 only.
-#-(and sbcl (or x86-64 arm64))
-(error "python-backend-cffi needs SBCL on x86-64 or arm64; this is ~A ~A."
-       (lisp-implementation-type) (machine-type))
-
 (defpackage #:python-backend-cffi
   (:use #:cl)
   (:local-nicknames (#:ap #:asdf-python))
@@ -162,6 +157,30 @@
    #:python-type-mro-conflict-bases
    #:python-type-mro-conflict-cause
    #:*lisp-module-package*
+   ;; host protocol (host.lisp)
+   #:python-host
+   #:*host*
+   #:host-name
+   #:host-capability-list
+   #:host-capabilities
+   #:host-capable-p
+   #:host-call-with-foreign-float-traps
+   #:host-call-with-lisp-float-traps
+   #:host-thread-stack-bounds
+   #:host-make-thread
+   #:host-finalizer-thread-p
+   #:host-call-stopping-exits
+   #:host-exit-live-p
+   #:host-resume-exit
+   #:host-call-with-pinned-vector
+   #:host-foreign-symbol-pointer
+   #:host-callback-definition
+   #:host-callback-pointer
+   #:host-function-name
+   #:host-compile
+   #:host-unsupported
+   #:host-unsupported-host
+   #:host-unsupported-operation
    ;; component
    #:cffi-python
    #:cffi-python-from

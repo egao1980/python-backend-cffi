@@ -173,3 +173,14 @@ INSTALL-PYTHON-PACKAGE (asdf-python), RETRY, CONTINUE."
   (:report (lambda (c s)
              (format s "No Python class ~S was made in this interpreter (DEFINE-PYTHON-CLASS)."
                      (python-class-undefined-name c)))))
+
+(define-condition host-unsupported (python-backend-error)
+  ((host :initarg :host :reader host-unsupported-host)
+   (operation :initarg :operation :reader host-unsupported-operation))
+  (:documentation "A host protocol operation the running Lisp's host does not
+implement (see HOST-CAPABILITIES).")
+  (:report (lambda (c s)
+             (format s "~A is not available on this Lisp (host: ~A, capabilities: ~S)."
+                     (host-unsupported-operation c)
+                     (host-name (host-unsupported-host c))
+                     (host-capability-list (host-unsupported-host c))))))

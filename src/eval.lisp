@@ -148,8 +148,7 @@ before are stale. *STOP-PYTHON-HOOKS* run first."
           (finalize-interpreter runtime))
         (%forget-lisp-module)
         (setf (runtime-state runtime) :finalized)
-        (bt2:with-lock-held (*release-lock*)
-          (setf *release-queue* '()))
+        (%take-releases)
         t))))
 
 (defun python-version ()

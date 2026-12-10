@@ -302,6 +302,18 @@ INSTALL-PYTHON-PACKAGE (venv known) and ASDF:RETRY."
 
 ;;; Packages and symbols
 
+(defmacro %named-lambda (name lambda-list &body body)
+  "A function named NAME (backtraces, HOST-FUNCTION-NAME), portable."
+  `(flet ((,name ,lambda-list ,@body))
+     #',name))
+
+(defun %variable-name-taken-p (symbol)
+  "True when SYMBOL can't be a plain lexical parameter: a constant, a bound
+(special or global) variable, or a symbol macro."
+  (or (constantp symbol)
+      (boundp symbol)
+      (not (eq symbol (macroexpand-1 symbol)))))
+
 (defun %ensure-module-package (name)
   (or (find-package name) (make-package name :use '())))
 
@@ -320,7 +332,7 @@ would be inherited or special / constant / a symbol macro (then uninterned)."
   (let ((lisp-name (python-name-to-lisp python-name)))
     (multiple-value-bind (symbol status) (find-symbol lisp-name package)
       (if (or (eq status :inherited)
-              (and symbol (not (eq (sb-int:info :variable :kind symbol) :unknown))))
+              (and symbol (%variable-name-taken-p symbol)))
           (make-symbol lisp-name)
           (intern lisp-name package)))))
 
@@ -351,7 +363,7 @@ coroutine wrappers, through the spec key :COROUTINE-RESULT)."
                  form))
            (spread (required)
              (let ((rest (gensym "ARGS")))
-               `(sb-int:named-lambda ,symbol (,@required &rest ,rest)
+               `(%named-lambda ,symbol (,@required &rest ,rest)
                   ,doc
                   ,(call `(%module-call-spread ,binding ,name (list* ,@required ,rest)))))))
     (let* ((kinds (mapcar #'second params))
@@ -376,7 +388,7 @@ coroutine wrappers, through the spec key :COROUTINE-RESULT)."
                     (rest (gensym "KEYWORDS")))
                (labels ((optionals (vs ss)
                           (and vs `(when ,(first ss) (cons ,(first vs) ,(optionals (rest vs) (rest ss)))))))
-                 `(sb-int:named-lambda ,symbol
+                 `(%named-lambda ,symbol
                       (,@required
                        ,@(and optional `(&optional ,@(mapcar (lambda (v s) `(,v nil ,s)) optional supplied)))
                        ,@(and (or keys var-keyword) `(&rest ,rest &key ,@keys))
@@ -389,8 +401,8 @@ coroutine wrappers, through the spec key :COROUTINE-RESULT)."
                                           ',key-names))))))))))
 
 (defun %compile-wrapper (form)
-  (handler-bind ((sb-ext:compiler-note #'muffle-warning))
-    (compile nil form)))
+  "The function FORM (a %NAMED-LAMBDA) evaluates to, compiled."
+  (funcall (host-compile *host* `(lambda () ,form))))
 
 (defun %define-function (symbol function doc)
   (setf (fdefinition symbol) function)
@@ -411,7 +423,7 @@ coroutine wrappers, through the spec key :COROUTINE-RESULT)."
                 (arguments (gensym "ARGUMENTS")))
             (%define-function symbol
                               (%compile-wrapper
-                               `(sb-int:named-lambda ,symbol (&rest ,arguments)
+                               `(%named-lambda ,symbol (&rest ,arguments)
                                   ,doc
                                   (%module-dynamic ,binding ,name ,arguments)))
                               doc)))))))
@@ -445,7 +457,7 @@ BINDING-FORM, evaluated, gives BINDING inside the wrappers."
             (let ((symbol (%module-symbol package lisp-name)))
               (push (if (equal kind "constant")
                         (list symbol
-                              `(sb-int:named-lambda ,symbol ()
+                              `(%named-lambda ,symbol ()
                                  (%module-value ,binding-form ,name))
                               (format nil "The value of ~A, read on each call."
                                       (%qualified-name binding name)))

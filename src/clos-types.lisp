@@ -30,9 +30,9 @@ class precedence list gives.")
   (type nil)                            ; PYTHON-OBJECT, made in RUNTIME
   (runtime nil))
 
-(defvar *type-exports* (make-hash-table :test 'eq :synchronized t) "class name → TYPE-EXPORT.")
+(defvar *type-exports* (%make-shared-hash-table :test 'eq) "class name → TYPE-EXPORT.")
 (defvar *type-exports-lock* (bt2:make-recursive-lock :name "python type exports"))
-(defvar *python-wrappers* (make-hash-table :test 'eq :weakness :key :synchronized t)
+(defvar *python-wrappers* (%make-shared-hash-table :test 'eq :weakness :key)
   "CLOS object → weakref (PYTHON-OBJECT) to its Python-subclass instance.")
 
 (defun %class-export (class)
@@ -43,9 +43,9 @@ class precedence list gives.")
 (defun %export-for-class (class)
   "The export of the most specific exported class in CLASS's precedence list."
   (when (plusp (hash-table-count *type-exports*))
-    (unless (sb-mop:class-finalized-p class)
-      (sb-mop:finalize-inheritance class))
-    (some #'%class-export (sb-mop:class-precedence-list class))))
+    (unless (c2mop:class-finalized-p class)
+      (c2mop:finalize-inheritance class))
+    (some #'%class-export (c2mop:class-precedence-list class))))
 
 (defun %object-export (object)
   (and (typep object 'standard-object)
@@ -99,9 +99,9 @@ def set_bases(cls, bases):
 (defun %exported-slots (object export)
   "Slot names of OBJECT visible to Python under EXPORT, now."
   (let ((class (class-of object)))
-    (unless (sb-mop:class-finalized-p class)
-      (sb-mop:finalize-inheritance class))
-    (let ((names (mapcar #'sb-mop:slot-definition-name (sb-mop:class-slots class)))
+    (unless (c2mop:class-finalized-p class)
+      (c2mop:finalize-inheritance class))
+    (let ((names (mapcar #'c2mop:slot-definition-name (c2mop:class-slots class)))
           (wanted (%export-slots export)))
       (if (eq wanted t) names (intersection names wanted)))))
 
@@ -113,12 +113,12 @@ def set_bases(cls, bases):
 
 (defun %slot-accessor (class slot kind)
   "A reader (KIND :READERS) or writer name of SLOT in CLASS's direct slots, fbound."
-  (dolist (c (sb-mop:class-precedence-list class))
-    (dolist (d (sb-mop:class-direct-slots c))
-      (when (eq (sb-mop:slot-definition-name d) slot)
+  (dolist (c (c2mop:class-precedence-list class))
+    (dolist (d (c2mop:class-direct-slots c))
+      (when (eq (c2mop:slot-definition-name d) slot)
         (dolist (f (if (eq kind :readers)
-                       (sb-mop:slot-definition-readers d)
-                       (sb-mop:slot-definition-writers d)))
+                       (c2mop:slot-definition-readers d)
+                       (c2mop:slot-definition-writers d)))
           (when (fboundp f) (return-from %slot-accessor (fdefinition f))))))))
 
 (defun %read-exported-slot (object slot name)
@@ -183,9 +183,9 @@ def set_bases(cls, bases):
 
 (defun %exported-ancestors (class)
   "Nearest exported classes above CLASS, in precedence order."
-  (let ((exported (remove-if-not #'%class-export (rest (sb-mop:class-precedence-list class)))))
+  (let ((exported (remove-if-not #'%class-export (rest (c2mop:class-precedence-list class)))))
     (remove-if (lambda (c)
-                 (some (lambda (d) (and (not (eq c d)) (member c (sb-mop:class-precedence-list d))))
+                 (some (lambda (d) (and (not (eq c d)) (member c (c2mop:class-precedence-list d))))
                        exported))
                exported)))
 
@@ -248,8 +248,8 @@ def set_bases(cls, bases):
 
 (defun %build-type (export)
   (let* ((class (find-class (%export-name export)))
-         (bases (progn (unless (sb-mop:class-finalized-p class)
-                         (sb-mop:finalize-inheritance class))
+         (bases (progn (unless (c2mop:class-finalized-p class)
+                         (c2mop:finalize-inheritance class))
                        (%python-bases class)))
          (type (handler-case
                    (progn
@@ -290,8 +290,8 @@ def set_bases(cls, bases):
             when (and type class)
               do (handler-case
                      (progn
-                       (unless (sb-mop:class-finalized-p class)
-                         (sb-mop:finalize-inheritance class))
+                       (unless (c2mop:class-finalized-p class)
+                         (c2mop:finalize-inheritance class))
                        (%watch-class class)
                        (py-funcall (%clos-helper "set_bases") type (%python-bases class)))
                    (error (e)
@@ -303,19 +303,19 @@ def set_bases(cls, bases):
 (defclass %type-export-watcher () ())
 (defvar *type-export-watcher* (make-instance '%type-export-watcher))
 
-(defmethod sb-mop:update-dependent (class (watcher %type-export-watcher) &rest initargs)
+(defmethod c2mop:update-dependent (class (watcher %type-export-watcher) &rest initargs)
   (declare (ignore class initargs))
   (%refresh-bases))
 
 (defun %watch-class (class)
-  (dolist (c (sb-mop:class-precedence-list class))
+  (dolist (c (c2mop:class-precedence-list class))
     (unless (member c (list (find-class 'standard-object) (find-class t)))
       (unless (block found
-                (sb-mop:map-dependents c (lambda (d)
+                (c2mop:map-dependents c (lambda (d)
                                            (when (eq d *type-export-watcher*)
                                              (return-from found t))))
                 nil)
-        (sb-mop:add-dependent c *type-export-watcher*)))))
+        (c2mop:add-dependent c *type-export-watcher*)))))
 
 ;;; API
 

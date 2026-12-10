@@ -17,7 +17,7 @@
   (:method ((s pbi-signal) value)
     (py:with-python-view (mv (pbi-samples s))
       (py:py-call "pbi_fill" mv value)
-      (sb-ext:gc :full t)
+      (trivial-garbage:gc :full t)
       (py:py-call "sum" mv))))
 
 (defgeneric pbi-np-mean (signal)

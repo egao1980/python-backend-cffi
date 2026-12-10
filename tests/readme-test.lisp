@@ -1,7 +1,8 @@
 (defpackage #:python-backend-cffi/tests/readme
   (:use #:cl #:rove)
   (:local-nicknames (#:py #:python-backend-cffi))
-  (:import-from #:python-backend-cffi/tests #:with-python-test #:numpy-available-p))
+  (:import-from #:python-backend-cffi/tests #:with-python-test #:numpy-available-p
+                #:with-capabilities #:with-any-capability))
 (in-package #:python-backend-cffi/tests/readme)
 
 ;;; README.md's examples, run as written (or as close as a test allows), so
@@ -105,12 +106,13 @@
 
 (deftest readme-pinned-view
   (with-python-test
+   (with-any-capability (:pinned-views :stable-lisp-buffers)
     (let ((b (stack-buffer:make-buffer 3 :element-type :f64 :initial-element 1d0)))
       (ok (equal (py:with-python-view (mv b)
                    (setf (py:py-item mv 0) 5d0)
                    (py:py-method mv "tolist"))
                  '(5d0 1d0 1d0)))
-      (ok (eql (stack-buffer:buffer-ref b 0) 5d0) "the Lisp vector holds the write"))))
+      (ok (eql (stack-buffer:buffer-ref b 0) 5d0) "the Lisp vector holds the write")))))
 
 (deftest readme-modules
   (with-python-test
@@ -147,9 +149,9 @@
   (let ((f (fdefinition symbol)))
     (and (typep f 'generic-function)
          (every (lambda (m)
-                  (and (typep m 'sb-mop:standard-reader-method)
-                       (documentation (sb-mop:accessor-method-slot-definition m) t)))
-                (sb-mop:generic-function-methods f)))))
+                  (and (typep m 'c2mop:standard-reader-method)
+                       (documentation (c2mop:accessor-method-slot-definition m) t)))
+                (c2mop:generic-function-methods f)))))
 
 (defun undocumented (package)
   (let ((missing '()))
@@ -161,7 +163,7 @@
         (push (list s 'function) missing))
       (when (and (find-class s nil) (not (documentation s 'type)))
         (push (list s 'type) missing))
-      (when (and (eq (sb-int:info :variable :kind s) :special)
+      (when (and (and (boundp s) (not (constantp s)))
                  (not (documentation s 'variable)))
         (push (list s 'variable) missing)))
     missing))

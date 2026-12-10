@@ -22,12 +22,12 @@
 (defun %resolve-symbol (cell)
   (or (cdr cell)
       (setf (cdr cell)
-            (or (and *library* (cffi:foreign-symbol-pointer (car cell)))
+            (or (and *library* (host-foreign-symbol-pointer *host* (car cell)))
                 (error 'python-symbol-missing :name (car cell))))))
 
 (defun python-symbol-p (name)
   "True when the loaded libpython exports NAME."
-  (and *library* (cffi:foreign-symbol-pointer name) t))
+  (and *library* (host-foreign-symbol-pointer *host* name) t))
 
 (defmacro defpyfun (c-name lisp-name return-type &rest args)
   "Define LISP-NAME calling C-NAME (resolved on first call). ARGS: (name type)."

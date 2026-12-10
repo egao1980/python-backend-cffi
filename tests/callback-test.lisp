@@ -82,6 +82,7 @@ def pbc_swallow(f):
 
 (deftest callbacks-from-python-threads
   (with-python-test
+   (with-capabilities (:foreign-thread-callbacks)
     (define-callback-helpers)
     (let* ((lock (bt2:make-lock))
            (threads (make-hash-table :test 'eq))
@@ -100,7 +101,7 @@ def pbc_swallow(f):
     (ok (signals (py:py-call "pbc_pool" (lambda (i) (if (= i 5) (error 'pbc-error :tag i) i)) 16)
                  'pbc-error)
         "an error in a worker thread reaches the Lisp caller")
-    (ok (eql (py:py-eval "3") 3))))
+    (ok (eql (py:py-eval "3") 3)))))
 
 (deftest callback-errors
   (with-python-test
@@ -127,6 +128,7 @@ def pbc_swallow(f):
 
 (deftest non-local-exits-through-python
   (with-python-test
+   (with-capabilities (:exact-exits)
     (define-callback-helpers)
     (let* ((log '())
            (result (catch 'pbc-tag
@@ -174,4 +176,4 @@ def pbc_swallow(f):
     (dotimes (i 300)
       (assert (eql i (block b (py:py-call "pbc_apply" (lambda () (return-from b i)))))))
     (ok t "300 exits in a row")
-    (ok (eql (py:py-eval "7 * 6") 42) "Python works after")))
+    (ok (eql (py:py-eval "7 * 6") 42) "Python works after"))))
