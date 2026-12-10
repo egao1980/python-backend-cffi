@@ -458,7 +458,7 @@ Evidence, local (macOS arm64, SBCL 2.6.11, one process each, sequential,
 3.15t: All 3 tests passed; Python 3.15.2 (PYTHON-3.15T);  numpy: 479 wrappers in 1.96 s
 ```
 
-CI, PR #15 head 0d4bd6b, run 48468484614, all 8 legs green (numpy wrapped on each):
+CI, PR #15 commit f6c1ec2, run 48468484614, all 8 legs green (numpy wrapped on each):
 
 ```
 ubuntu   3.13 / 3.14 / 3.15 / 3.14t / 3.15t   numpy 481 wrappers, 0.86–1.45 s
