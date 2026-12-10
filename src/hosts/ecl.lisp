@@ -130,10 +130,48 @@ static void pbc_thread_exit(void *saved)
 
 static void pbc_make_key(void) { pthread_key_create(&pbc_key, pbc_thread_exit); }
 
+/* ECL 26.5.5's ecl_import_current_thread never calls ecl_cs_init: an imported
+   thread has no C stack guard (c_stack.limit 0), and deep recursion runs off
+   the stack. Set the guard here, from the stack base Boehm reports and the
+   smaller of RLIMIT_STACK and the thread's real stack size. */
+extern void ecl_cs_init(cl_env_ptr env);
+
+static size_t pbc_own_stack_size(void)
+{
+#if defined(__APPLE__)
+  return pthread_get_stacksize_np(pthread_self());
+#elif defined(__linux__)
+  pthread_attr_t attr;
+  size_t size = 0;
+  if (pthread_getattr_np(pthread_self(), &attr) == 0) {
+    pthread_attr_getstacksize(&attr, &size);
+    pthread_attr_destroy(&attr);
+  }
+  return size;
+#else
+  return 0;
+#endif
+}
+
+static void pbc_cs_init(void)
+{
+  const cl_env_ptr env = ecl_process_env();
+  size_t real = pbc_own_stack_size();
+  cl_index margin = ecl_get_option(ECL_OPT_C_STACK_SAFETY_AREA);
+  ecl_cs_init(env);
+  if (real > 4 * margin && real < env->c_stack.size) {
+    env->c_stack.size = real;
+    env->c_stack.limit_size = real - 2 * margin;
+    env->c_stack.max = env->c_stack.org - real;
+    env->c_stack.limit = env->c_stack.org - real + 2 * margin;
+  }
+}
+
 static int pbc_attach(void)
 {
   if (ecl_process_env_unsafe() != NULL) return 1;
   if (!ecl_import_current_thread(ECL_NIL, ECL_NIL)) return 0;
+  pbc_cs_init();
   __atomic_add_fetch(&pbc_imports, 1, __ATOMIC_RELAXED);
   pthread_once(&pbc_key_once, pbc_make_key);
   pthread_setspecific(pbc_key, (void *)ecl_process_env());
@@ -159,6 +197,7 @@ static void *pbc_thread_main(void *p)
 {
   cl_object arg = (cl_object)p;
   if (!ecl_import_current_thread(ECL_CONS_CAR(arg), ECL_NIL)) return NULL;
+  pbc_cs_init();
   {
     const cl_env_ptr env = ecl_process_env();
     ECL_CATCH_ALL_BEGIN(env) {
