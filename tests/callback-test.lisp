@@ -80,8 +80,9 @@ def pbc_swallow(f):
 
 (defun lisp-traps-division-by-zero-p ()
   "True when plain Lisp code (no Python) traps (/ 1d0 0d0). CCL on arm64 has no
-float traps at all."
-  (handler-case (progn (/ 1d0 (zero-double)) nil)
+float traps at all. The quotient is used: CCL drops a division whose value is
+unused, so it would never trap."
+  (handler-case (not (plusp (/ 1d0 (zero-double))))
     (division-by-zero () t)))
 
 (deftest float-traps-in-callbacks

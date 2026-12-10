@@ -117,8 +117,12 @@ def pbc_mv_get(mv, i):
   (with-python-test
     (define-buffer-helpers)
     (py:py-exec "import sys; pbc_fa = bytearray(16)")
-    (let ((base (refcount-of "pbc_fa")))
-      (bt2:join-thread (bt2:make-thread (lambda () (dotimes (i 20) (py:py-buffer "pbc_fa")) nil)))
+    (let ((base (refcount-of "pbc_fa"))
+          (weak (list)))
+      (bt2:join-thread (bt2:make-thread
+                        (lambda ()
+                          (dotimes (i 20) (push (tg:make-weak-pointer (py:py-buffer "pbc_fa")) weak))
+                          nil)))
       (ok (> (refcount-of "pbc_fa") base) "unreleased views hold the exporter")
       (let ((now nil))
         (handler-bind ((stack-buffer:buffer-leaked #'muffle-warning))
@@ -128,7 +132,9 @@ def pbc_mv_get(mv, i):
                    (py:py-drain-releases)
                    (setf now (refcount-of "pbc_fa"))
                 until (= now base)))
-        (ok (= now base) "collected views are released through the queue")
+        (ok (= now base)
+            (format nil "collected views are released through the queue~:[ (~D of 20 views still reachable)~;~]"
+                    (= now base) (count-if 'tg:weak-pointer-value weak)))
         (ok (equal (py:py-call "pbc_try" (py:py-eval "pbc_extend" :raw t) (py:py-eval "pbc_fa" :raw t) 1)
                    '("ok" 17))
             "and the bytearray can resize again")))))
