@@ -83,5 +83,5 @@ For P2:
 Open:
 
 - Windows: no gaps found (python314.dll loads, all tests pass). Free-threaded
-  Windows (`python314t.dll`) is not in CI.
-- Switch `python-build-info` to asdf-python 0.4.0 `venv-python-info` once A1 ships.
+  Windows (`python314t.dll`) is not in CI: #3.
+- Switch `python-build-info` to asdf-python 0.4.0 `venv-python-info` once A1 ships: #4.
