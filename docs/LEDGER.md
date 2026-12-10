@@ -35,7 +35,22 @@ Evidence, local (macOS arm64, SBCL 2.6.11, uv-managed CPython, one process each)
 Also checked: Homebrew framework build (`/opt/homebrew/bin/python3.14`) starts
 (`Python.framework/Versions/3.14/Python`).
 
-CI: pending (first push).
+CI on main, run 48450745140 (947605f), all green, 154 assertions per leg:
+
+```
+ubuntu   3.13   libpython3.13.so.1.0   (uv-managed, ci-base container)
+ubuntu   3.14   libpython3.14.so.1.0
+ubuntu   3.15   libpython3.15.so.1.0
+ubuntu   3.14t  libpython3.14t.so.1.0
+ubuntu   3.15t  libpython3.15t.so.1.0
+ubuntu   3.14   (three-OS leg)
+macOS    3.14   libpython3.14.dylib (self-hosted arm64)
+windows  3.14   python314.dll
+```
+
+Also PR #1 run 48450297938 (same matrix, green). First push, run 48449735854:
+three-OS leg failed because uv picked the runners' system 3.12, which the
+detector rejects (correct); PR #1 pins uv-managed 3.14 there.
 
 Deviations from the plan:
 
@@ -65,4 +80,8 @@ For P2:
   threads Python doesn't know; a per-thread state would be faster (not needed yet).
 - Python never sees Lisp's float traps: keep calling through `with-python`.
 
-Open: none yet.
+Open:
+
+- Windows: no gaps found (python314.dll loads, all tests pass). Free-threaded
+  Windows (`python314t.dll`) is not in CI: #3.
+- Switch `python-build-info` to asdf-python 0.4.0 `venv-python-info` once A1 ships: #4.
