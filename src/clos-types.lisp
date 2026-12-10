@@ -298,13 +298,21 @@ def set_bases(cls, bases):
                      (warn "Python bases of ~S not updated: ~A" (%export-name export) e)))))))
 
 ;;; Redefinition: a defclass on a class in an exported precedence list
-;;; refreshes the bases. Slots and methods are read at each access anyway.
+;;; refreshes the bases, at the next call into Python (*TYPE-BASES-STALE*):
+;;; ECL calls UPDATE-DEPENDENT before the class is reinitialized all the way
+;;; (stale precedence list, slots not yet made). Slots and methods are read at
+;;; each access anyway.
 
 (defclass %type-export-watcher () ())
 (defvar *type-export-watcher* (make-instance '%type-export-watcher))
 
 (defmethod c2mop:update-dependent (class (watcher %type-export-watcher) &rest initargs)
   (declare (ignore class initargs))
+  (setf *type-bases-stale* t))
+
+(defun %refresh-stale-bases ()
+  "Called by every call into Python while *TYPE-BASES-STALE*."
+  (setf *type-bases-stale* nil)
   (%refresh-bases))
 
 (defun %watch-class (class)

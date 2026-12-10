@@ -60,6 +60,10 @@
     (when start
       (set-thread-stack-limits runtime start size))))
 
+(defvar *type-bases-stale* nil
+  "True after a class an exported CLOS type depends on was redefined: the next
+call into Python refreshes the Python bases (clos-types.lisp).")
+
 (defun %call-with-python (function)
   (unless (current-runtime)
     (error 'python-not-running))
@@ -72,6 +76,7 @@
               (unwind-protect
                    (catch '%python-failure
                      (%drain-releases)
+                     (when *type-bases-stale* (%refresh-stale-bases))
                      (multiple-value-prog1 (multiple-value-list (funcall function))
                        (%check-error-indicator)))
                 (%py-gilstate-release state))))))

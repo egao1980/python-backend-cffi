@@ -116,7 +116,9 @@ weak-key table of finalized objects, and CCL's hash tables cache the last key
 they saw: without the nudge that object can outlive 100 full GCs (seen without
 Python too)."
   #+ccl (trivial-garbage:finalize (list :nudge) (lambda ()))
-  (trivial-garbage:gc :full t))
+  (trivial-garbage:gc :full t)
+  ;; ECL: the host's finalizer thread runs them after the GC; wait for it.
+  #+ecl (loop repeat 2000 until (py::ecl-finalizers-idle-p) do (sleep 0.001)))
 
 (defun ccl-weak-first-key (table)
   "CCL: the key in the first pair of the weak-key hash table TABLE, else NIL.

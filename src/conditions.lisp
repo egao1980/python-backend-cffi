@@ -184,3 +184,12 @@ implement (see HOST-CAPABILITIES).")
                      (host-unsupported-operation c)
                      (host-name (host-unsupported-host c))
                      (host-capability-list (host-unsupported-host c))))))
+
+(define-condition host-build-failed (python-backend-error)
+  ((host :initarg :host :reader host-build-failed-host :documentation "\"ECL\".")
+   (reason :initarg :reason :reader host-build-failed-reason))
+  (:documentation "A host's native part (ECL: the C shim, built while the host
+compiles) could not be built.")
+  (:report (lambda (c s)
+             (format s "The ~A host of python-backend-cffi could not be built: ~A"
+                     (host-build-failed-host c) (host-build-failed-reason c)))))

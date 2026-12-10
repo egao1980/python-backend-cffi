@@ -180,10 +180,16 @@
    #:host-callback-pointer
    #:host-function-name
    #:host-compile
+   #:host-define-function
+   #:host-fasl-type
+   #:host-compile-file
    #:host-forget-weak-key
    #:host-unsupported
    #:host-unsupported-host
    #:host-unsupported-operation
+   #:host-build-failed
+   #:host-build-failed-host
+   #:host-build-failed-reason
    ;; component
    #:cffi-python
    #:cffi-python-from

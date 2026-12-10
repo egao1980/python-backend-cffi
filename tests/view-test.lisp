@@ -145,3 +145,51 @@ def pbc_stash(name, value):
               (ok (eql (stack-buffer:buffer-ref b 3) 12d0) "numpy writes still reach Lisp")
               (py:py-exec "pbc_kept = None")
               (ok (eql (wait-for-pins 0) 0) "dropping the array ends the pin"))))))))
+
+;;; :STABLE-LISP-BUFFERS (ECL: Boehm never moves an object): :lisp buffers are
+;;; shared as they are, by PY-MEMORYVIEW too; nothing is pinned, and what
+;;; Python keeps keeps the vector alive.
+
+(deftest stable-lisp-buffer-views
+  (with-python-test
+   (with-capabilities (:stable-lisp-buffers)
+    (define-buffer-helpers)
+    (py:py-exec "def pbc_addr(mv):
+    import ctypes
+    return ctypes.addressof(ctypes.c_char.from_buffer(mv.cast('B')))
+def pbc_stash(name, value):
+    globals()[name] = value")
+    ;; py-memoryview shares the vector itself, both ways, across full GCs
+    (let* ((b (stack-buffer:make-buffer 6 :element-type :f64 :initial-element 1d0))
+           (mv (py:py-memoryview b :shape '(2 3))))
+      (ok (equal (py:py-call "pbc_mv_info" mv) (list "d" 8 '(2 3) '(24 8) nil 48))
+          "format, shape, strides of a :lisp memoryview")
+      (ok (eql (py:py-call "pbc_addr" mv) (vector-address b)) "no copy: the vector's address")
+      (churn)
+      (ok (eql (py:py-call "pbc_addr" mv) (vector-address b)) "the same address after a full GC")
+      (py:py-call "pbc_mv_set" mv (vector 0 1) -7d0)
+      (ok (eql (stack-buffer:buffer-ref b 1) -7d0) "a Python write is seen by Lisp")
+      (setf (stack-buffer:buffer-ref b 5) 99d0)
+      (ok (eql (py:py-call "pbc_mv_get" mv (vector 1 2)) 99d0) "a Lisp write is seen by Python")
+      ;; Lisp lets go of the buffer; Python's memoryview keeps the vector
+      (py:py-call "pbc_stash" "pbc_stable_mv" mv)
+      (py:py-release mv)
+      (setf b nil mv nil)
+      (churn)
+      (churn)
+      (ok (equal (py:py-eval "pbc_stable_mv.tolist()") '((1d0 -7d0 1d0) (1d0 1d0 99d0)))
+          "the vector outlives its Lisp references while Python holds the memoryview")
+      (py:py-exec "pbc_stable_mv.release(); pbc_stable_mv = None"))
+    ;; with-python-view: an export alive at exit warns nothing and pins nothing
+    (let ((b (stack-buffer:make-buffer 4 :element-type :f64 :initial-element 2d0))
+          (escapes '()))
+      (handler-bind ((py:python-view-escaped (lambda (w) (push w escapes) (muffle-warning w))))
+        (py:with-python-view (mv b)
+          (py:py-call (py:py-eval "lambda mv: pbc_stash('pbc_stable_kept', memoryview(mv))" :raw t) mv)))
+      (ok (null escapes) "no PYTHON-VIEW-ESCAPED: nothing to pin")
+      (ok (eql (py:python-view-pins) 0) "no pin thread")
+      (churn)
+      (ok (eql (py:py-eval "pbc_stable_kept[3]") 2d0) "Python still reads the vector after a full GC")
+      (py:py-exec "pbc_stable_kept[0] = 5.0")
+      (ok (eql (stack-buffer:buffer-ref b 0) 5d0) "and still writes into it")
+      (py:py-exec "pbc_stable_kept.release(); pbc_stable_kept = None")))))

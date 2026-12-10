@@ -1119,3 +1119,71 @@ Lock: python-backend-cffi 0.4.0, cffi 0.24.1.1, asdf-python 0.4.2.
   lock-free one.
 - Local, macOS arm64, numpy on: SBCL 2.6.11 3.14 956 checks, 3.14t 956; CCL 1.14 3.14
   1011, 3.14t 1009; all 4 suites passed each.
+- CI, PR #43: run 48548853446 and 48549431392 failed (SBCL child Lisp found another
+  cffi.asd: "Undefined callback: %LISP-FUNCTION-CALL"); `child-asdf-forms` now maps each
+  system to the parent's exact .asd. Run 48550164826: all 13 test legs green. Publish run
+  48551166847 green; `cl-repo info python-backend-cffi:0.4.1` lists atomic-protocol.
+
+## R3: the ECL host, 0.5.0 (2026-12-10)
+
+ECL 26.5.5 (Homebrew, macOS arm64; Roswell on Linux x86-64 in CI). `src/hosts/ecl.lisp`,
+system `python-backend-cffi/ecl`; a C shim in `ffi:clines`, compiled by ECL's C compiler
+while the host file compiles.
+
+Per operation:
+
+| Operation | ECL host |
+| --- | --- |
+| exits | `pbc_call_stopping_exits` pushes an `ECL_PROTECT_TAG` frame; an exit stops there, keeps the target as a frame-stack index plus its tag and the values; `pbc_resume_exit` checks the frame (`host-exit-live-p`) and calls `ecl_unwind`. Index, not pointer: the frame stack may be reallocated meanwhile |
+| Python threads | 64 C trampolines (one shape: ≤4 integer-class args, integer/pointer/void). First call imports the thread (`ecl_import_current_thread`), a pthread key destructor releases it. More callbacks or another shape: `host-unsupported` |
+| host threads | own pthreads, stack max(8 MiB, C-stack limit + 1 MiB), imported, `ECL_CATCH_ALL` around the function |
+| C stack guard | set after each import (`ecl_cs_init`, clamped to the real pthread stack): ECL's import leaves it unset |
+| finalizers | Boehm finalize-on-demand plus a notifier; one host thread runs `GC_invoke_finalizers`; `host-finalizer-thread-p` is that thread |
+| float traps | `ext:trap-fpe` around Lisp code in callbacks; core masks around Python calls |
+| buffers | `si:make-foreign-data-from-array`: Boehm never moves objects |
+| function names | `si:compiled-function-name`, else `function-lambda-expression` |
+| `host-compile` | bytecodes, `(coerce form 'function)`: keeps names and lambda lists, avoids `compile` (C) in threads |
+| module cache | `ext::bc-compile-file` to `.fasc` (new `host-compile-file`, `host-fasl-type`) |
+| wrappers | new `host-define-function`: `si::set-documentation` and an `ext:annotate … :lambda-list` |
+| weak keys | no `host-forget-weak-key` needed (the weak tests pass) |
+| CFFI | core compiles with `cffi-sys:*cffi-ecl-method*` `:dlopen` (`:around-compile`) |
+
+Capabilities: `:exact-exits`, `:stable-lisp-buffers`, `:foreign-thread-callbacks`.
+
+- `:foreign-thread-callbacks`: `first-callbacks-from-many-threads-at-once` (10 bursts of
+  32 new threads) ran 3 times in each of 5 processes on 3.14t and 3.15t: 30/30 green each;
+  plus once per full suite on all five Pythons.
+- `:pinned-views`: not claimed. Nothing needs pinning; its tests assume pin threads and a
+  `py-memoryview` refusal. New `stable-lisp-buffer-views` test covers the ECL path (no
+  copy, same address after full GCs, writes both ways, vector kept alive by Python, no
+  escape warning, no pin).
+
+Core changes (all hosts):
+
+- `host-define-function`, `host-compile-file`, `host-fasl-type`; condition
+  `host-build-failed` (missing C compiler names the compiler).
+- CLOS type bases refresh at the next call into Python (`*type-bases-stale*`): ECL calls
+  `update-dependent` before the redefined class has its new precedence list and slots.
+- `bytes` conversion tests the upgraded `(unsigned-byte 8)` element type (ECL: `ext:byte8`).
+
+Tests:
+
+- `ecl-exits-test` (kinds × 0–40 values, nested, 300 in a row, frame stack grown between
+  stop and resume, bytecoded code, specials, dead target; through Python too). Failures
+  name the ECL version and the ECL sources to compare.
+- `ecl-host-capabilities`, `ecl-foreign-threads-released` (imports = releases, deep
+  recursion on a Python thread), `ecl-deep-python-recursion-on-host-thread`.
+- Portable helpers: `module-test` arglist (`ext:function-lambda-list`),
+  `child-lisp-command` (ECL `--norc`, `ext:quit`), `full-gc` waits for the finalizer
+  thread. Repr test compares case-insensitively (ECL prints type names in lowercase);
+  readme `pi` compares as a double (ECL's `pi` is a long-float).
+
+ECL bugs met (pure-ECL repros in the issue):
+
+- `ecl_import_current_thread` never calls `ecl_cs_init`: imported threads have no C stack
+  guard (limit 0); deep recursion crashes. Worked around in the shim.
+- ECL threads on macOS get 512 KiB pthread stacks under a guard sized for RLIMIT_STACK
+  (8 MiB): deep recursion in `mp:process-run-function` crashes. Host threads avoid it.
+- `(setf (documentation sym 'function) …)` stores nothing. Worked around.
+- `update-dependent` runs before the class is reinitialized (stale precedence list).
+  Worked around (deferred refresh).

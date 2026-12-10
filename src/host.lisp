@@ -241,6 +241,31 @@ the module wrappers. → the function. Default: COMPILE.")
   (:method ((host python-host) form)
     (compile nil form)))
 
+(defgeneric host-define-function (host symbol function doc lambda-list)
+  (:documentation "Make FUNCTION (a module wrapper) the global function SYMBOL
+with docstring DOC, so DOCUMENTATION returns it. LAMBDA-LIST is FUNCTION's (NIL:
+unknown), for a host whose compiled functions do not keep theirs. Default:
+(SETF FDEFINITION), (SETF DOCUMENTATION).")
+  (:method ((host python-host) symbol function doc lambda-list)
+    (declare (ignore lambda-list))
+    (setf (fdefinition symbol) function)
+    (setf (documentation symbol 'function) doc)
+    symbol))
+
+(defgeneric host-fasl-type (host)
+  (:documentation "Pathname type of the files HOST-COMPILE-FILE writes (the
+module cache). Default: \"fasl\".")
+  (:method ((host python-host)) "fasl"))
+
+(defgeneric host-compile-file (host source output)
+  (:documentation "Compile the file SOURCE (UTF-8, module wrappers) into OUTPUT
+(type HOST-FASL-TYPE) quietly, so that LOAD of OUTPUT defines what SOURCE does
+and the functions keep their names and lambda lists. → OUTPUT, or NIL when
+compiling failed. Default: COMPILE-FILE.")
+  (:method ((host python-host) source output)
+    (compile-file source :output-file output :external-format :utf-8
+                         :verbose nil :print nil)))
+
 ;;; Weak tables
 
 (defgeneric host-forget-weak-key (host table)

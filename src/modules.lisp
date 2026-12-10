@@ -420,9 +420,12 @@ coroutine wrappers, through the spec key :COROUTINE-RESULT)."
   "The function FORM (a %NAMED-LAMBDA) evaluates to, compiled."
   (funcall (host-compile *host* `(lambda () ,form))))
 
-(defun %define-function (symbol function doc)
-  (setf (fdefinition symbol) function)
-  (setf (documentation symbol 'function) doc)
+(defun %wrapper-lambda-list (form)
+  "The lambda list of the wrapper FORM (a %NAMED-LAMBDA), or NIL."
+  (and (consp form) (eq (first form) '%named-lambda) (third form)))
+
+(defun %define-function (symbol function doc &optional lambda-list)
+  (host-define-function *host* symbol function doc lambda-list)
   symbol)
 
 (defun %install-stubs (binding names)
@@ -442,7 +445,8 @@ coroutine wrappers, through the spec key :COROUTINE-RESULT)."
                                `(%named-lambda ,symbol (&rest ,arguments)
                                   ,doc
                                   (%module-dynamic ,binding ,name ,arguments)))
-                              doc)))))))
+                              doc
+                              `(&rest ,arguments))))))))
 
 (defun %prefixed (prefix lisp-name)
   (if prefix (concatenate 'string (string-upcase prefix) lisp-name) lisp-name))
@@ -504,7 +508,7 @@ the live module (and write the cache). → the symbols."
                     (if cached
                         symbols
                         (loop for (symbol form doc) in (%wrapper-definitions binding module binding)
-                              do (%define-function symbol (%compile-wrapper form) doc)
+                              do (%define-function symbol (%compile-wrapper form) doc (%wrapper-lambda-list form))
                               collect symbol)))))
     ;; Names gone since the last introspection (a reload) go too.
     (dolist (old (%binding-symbols binding))
@@ -553,7 +557,7 @@ turns it off for one module.")
   "Cache fasls of PACKAGE-NAME in DIR."
   (let ((prefix (format nil "~A@" (%file-safe package-name))))
     (remove-if-not (lambda (p)
-                     (and (equal (pathname-type p) "fasl")
+                     (and (equal (pathname-type p) (host-fasl-type *host*))
                           (eql (mismatch prefix (pathname-name p)) (length prefix))))
                    (uiop:directory-files dir))))
 
@@ -581,7 +585,7 @@ module cannot be fingerprinted (no file, not built in)."
                  (digest (py-funcall (%interop "cache_digest") key)))
             (cons (merge-pathnames
                    (make-pathname :name (format nil "~A@~A" (%file-safe (%binding-package binding)) digest)
-                                  :type "fasl")
+                                  :type (host-fasl-type *host*))
                    dir)
                   key))
         (error () nil)))))
@@ -595,10 +599,10 @@ module cannot be fingerprinted (no file, not built in)."
   (or (gethash package-name *module-bindings*)
       (error "No Python module binding for package ~A." package-name)))
 
-(defun %module-cache-define (package-name lisp-name function doc)
+(defun %module-cache-define (package-name lisp-name function doc &optional lambda-list)
   "A wrapper form of a cache fasl."
   (let ((symbol (%module-symbol (find-package package-name) lisp-name)))
-    (%define-function symbol function doc)
+    (%define-function symbol function doc lambda-list)
     (push symbol *module-cache-symbols*)))
 
 (defun %cached-wrappers (binding module cache)
@@ -642,7 +646,7 @@ symbols and T, or NIL NIL when the cache could not be written."
          (source (merge-pathnames (make-pathname :name (format nil "tmp-~A-~A" tag (%file-safe package-name))
                                                  :type "lisp")
                                   dir))
-         (fasl (make-pathname :type "fasl" :defaults source))
+         (fasl (make-pathname :type (host-fasl-type *host*) :defaults source))
          (definitions (%wrapper-definitions
                        binding module `(load-time-value (%module-cache-binding ,package-name) t))))
     (flet ((cleanup () (ignore-errors (delete-file source)) (ignore-errors (delete-file fasl))))
@@ -656,12 +660,13 @@ symbols and T, or NIL NIL when the cache could not be written."
                   (prin1 `(%module-cache-check ,(cdr cache)) out)
                   (terpri out)
                   (loop for (symbol form doc) in definitions
-                        do (prin1 `(%module-cache-define ,package-name ,(symbol-name symbol) ,form ,doc) out)
+                        do (prin1 `(%module-cache-define ,package-name ,(symbol-name symbol) ,form ,doc
+                                                         ',(%wrapper-lambda-list form))
+                                   out)
                            (terpri out)))))
             (with-standard-io-syntax
               (handler-bind ((warning #'muffle-warning))
-                (unless (compile-file source :output-file fasl :external-format :utf-8
-                                             :verbose nil :print nil)
+                (unless (host-compile-file *host* source fasl)
                   (error "compile-file failed"))))
             (ignore-errors (delete-file source))
             ;; Older caches of this package go.

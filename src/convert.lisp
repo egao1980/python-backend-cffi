@@ -87,7 +87,7 @@ dropped when a conversion fails."
         (%py-decref container)))))
 
 (defmethod lisp-to-python ((value vector))
-  (if (equal (array-element-type value) '(unsigned-byte 8))
+  (if (equal (array-element-type value) (upgraded-array-element-type '(unsigned-byte 8)))
       (let ((n (length value)))
         (cffi:with-foreign-object (buffer :uint8 (max n 1))
           (dotimes (i n)

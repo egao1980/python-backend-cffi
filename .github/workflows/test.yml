@@ -96,6 +96,24 @@ jobs:
         PYTHON_BACKEND_CFFI_NUMPY=1
         UV_PYTHON_PREFERENCE=only-managed
 
+  # ECL 26.5.5 on Linux x86-64 (src/hosts/ecl.lisp): the C shim (exits,
+  # Python-thread trampolines, host threads, finalizers). No macOS ECL leg: the
+  # self-hosted Mac's Roswell has no ECL.
+  ecl-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.14", "3.14t"]
+    uses: egao1980/cl-repository/.github/workflows/test-system-impl.yml@main
+    with:
+      lisp: ecl
+      uv: "true"
+      client-tree: install
+      env: |
+        PYTHON_BACKEND_CFFI_PYTHON=${{ matrix.python }}
+        PYTHON_BACKEND_CFFI_NUMPY=1
+        UV_PYTHON_PREFERENCE=only-managed
+
   # macOS: self-hosted first (cl-repository#253). The CCL leg runs only on the
   # self-hosted Mac: native arm64 CCL 1.14 there. Hosted macOS gets an x86-64
   # CCL that cannot load uv's arm64 libpython, so without the Mac it is skipped.

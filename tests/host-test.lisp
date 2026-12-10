@@ -74,6 +74,124 @@
         (ok (not (py:host-finalizer-thread-p py:*host*)) "this thread is no finalizer thread"))
       (skip (format nil "not CCL (~A)" (lisp-implementation-type)))))
 
+(defun ecl-lisp-depth (n)
+  (if (zerop n) 0 (1+ (ecl-lisp-depth (1- n)))))
+
+(defun ecl-deep-lisp-recursion ()
+  "Recurse until ECL's C stack guard stops it: the condition's type, or :NONE."
+  (handler-case (progn (ecl-lisp-depth 100000000) :none)
+    (storage-condition (c) (type-of c))))
+
+(defun on-host-thread (function)
+  "FUNCTION's value, called on a thread the host made (HOST-MAKE-THREAD)."
+  (let ((lock (bt2:make-lock)) (cv (bt2:make-condition-variable)) (done nil) (value nil))
+    (py:host-make-thread py:*host*
+                         (lambda ()
+                           (let ((v (funcall function)))
+                             (bt2:with-lock-held (lock)
+                               (setf value v done t)
+                               (bt2:condition-notify cv))))
+                         "pbc host thread test")
+    (bt2:with-lock-held (lock)
+      (loop until done do (bt2:condition-wait cv lock :timeout 60)))
+    value))
+
+(deftest ecl-host-capabilities
+  #-ecl (skip (format nil "not ECL (~A)" (lisp-implementation-type)))
+  #+ecl
+  (progn
+      (progn
+        (ok (eq (type-of py:*host*) 'py::ecl-host) "the umbrella loaded the ECL host")
+        (ok (equal (py:host-name py:*host*) "ECL"))
+        (ok (equal (sort (copy-list (py:host-capabilities)) #'string<)
+                   '(:exact-exits :foreign-thread-callbacks :stable-lisp-buffers))
+            (format nil "ECL: ~S" (py:host-capabilities)))
+        (ok (not (py:host-capable-p :pinned-views))
+            "no :pinned-views: :lisp buffers need no pin thread (:stable-lisp-buffers)")
+        (ok (eq (py:host-function-name py:*host* #'core-source-files) 'core-source-files)
+            "function names")
+        (ok (null (py:host-thread-stack-bounds py:*host*))
+            "C runs on the pthread stack: no bounds to report")
+        (ok (null (py::%ecl-c-compiler-problem)) "the C compiler runs")
+        (ok (let ((c::*cc* "pbc-no-such-compiler"))
+              (search "pbc-no-such-compiler" (py::%ecl-c-compiler-problem)))
+            "a missing C compiler is named in the build error")
+        (ok (equal (py:host-fasl-type py:*host*) "fasc") "module cache: bytecodes")
+        ;; Host threads get a full stack: deep recursion meets ECL's guard
+        ;; (macOS gives ECL's own threads 512 KiB under a guard sized for 8 MiB).
+        (ok (subtypep (on-host-thread #'ecl-deep-lisp-recursion) 'storage-condition)
+            "deep Lisp recursion on a host thread: a STORAGE-CONDITION")
+        ;; Finalizers run on the host's finalizer thread.
+        (ok (not (py:host-finalizer-thread-p py:*host*)) "this thread is no finalizer thread")
+        (let ((lock (bt2:make-lock)) (seen '()))
+          (dotimes (i 200)
+            (trivial-garbage:finalize (make-array 50)
+                                      (lambda ()
+                                        (let ((fin (py:host-finalizer-thread-p py:*host*)))
+                                          (bt2:with-lock-held (lock) (push fin seen))))))
+          (loop repeat 50 until (bt2:with-lock-held (lock) seen) do (full-gc))
+          (let ((seen (bt2:with-lock-held (lock) (copy-list seen))))
+            (ok (and seen (every #'identity seen))
+                (format nil "~D finalizers ran, all on the finalizer thread" (length seen))))))
+      ))
+
+(deftest ecl-foreign-threads-released
+  #-ecl (skip (format nil "not ECL (~A)" (lisp-implementation-type)))
+  #+ecl
+  (progn
+      (with-python-test
+        (with-capabilities (:foreign-thread-callbacks)
+          (py:py-exec "import threading
+def pbc_ecl_threads(f, n):
+    out = [None] * n
+    def run(k): out[k] = f(k)
+    ts = [threading.Thread(target=run, args=(k,)) for k in range(n)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    return out")
+          (multiple-value-bind (imports0 releases0) (py::ecl-thread-imports)
+            (ok (equal (py:py-call "pbc_ecl_threads" (lambda (k) (* k k)) 8)
+                       '(0 1 4 9 16 25 36 49))
+                "8 Python threads call Lisp")
+            ;; Thread.join returns before the pthread has run its destructors.
+            (loop repeat 200
+                  until (multiple-value-bind (i r) (py::ecl-thread-imports)
+                          (= (- i imports0) (- r releases0)))
+                  do (sleep 0.01))
+            (multiple-value-bind (imports releases) (py::ecl-thread-imports)
+              (ok (= (- imports imports0) 8) (format nil "each imported once (~D)" (- imports imports0)))
+              (ok (= (- releases releases0) 8)
+                  (format nil "and released as it ended (~D)" (- releases releases0)))))
+          ;; An imported thread gets a C stack guard too (sized to its real stack).
+          (ok (equal (py:py-call "pbc_ecl_threads"
+                                 (lambda (k) (declare (ignore k))
+                                   (let ((c (ecl-deep-lisp-recursion))) (and (subtypep c 'storage-condition) t)))
+                                 2)
+                     '(t t))
+              "deep Lisp recursion in a callback on a Python thread: a STORAGE-CONDITION")
+          (full-gc)
+          (ok t "a full GC after the imported threads ended")))
+      ))
+
+(deftest ecl-deep-python-recursion-on-host-thread
+  #-ecl (skip (format nil "not ECL (~A)" (lisp-implementation-type)))
+  #+ecl
+  (progn
+      (with-python-test
+        (py:py-exec "import sys
+def pbc_deep_python():
+    sys.setrecursionlimit(1000000)
+    def f(n):
+        return next(map(f, [n + 1]))
+    try:
+        f(0)
+        return 'no error'
+    except RecursionError:
+        return 'RecursionError'")
+        (ok (equal (on-host-thread (lambda () (py:py-call "pbc_deep_python"))) "RecursionError")
+            "deep Python recursion on a host thread: RecursionError"))
+      ))
+
 (defun dlsym-default (name)
   "dlsym(RTLD_DEFAULT, NAME) as an address, or NIL."
   (let ((p (cffi:foreign-funcall "dlsym"
