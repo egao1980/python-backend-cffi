@@ -1,5 +1,5 @@
 (defsystem "python-backend-cffi"
-  :version "0.4.0"
+  :version "0.4.1"
   :description "Embedded CPython for Common Lisp through CFFI, in the venv asdf-python made: 3.13, 3.14, 3.15 and free-threaded builds, no C compiler"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -17,7 +17,7 @@
                         "python-backend-cffi/ccl" "python-backend-cffi/no-host" "python-backend-cffi/async"))))
 
 (defsystem "python-backend-cffi/core"
-  :version "0.4.0"
+  :version "0.4.1"
   :description "python-backend-cffi without a host: portable code and the host protocol (src/host.lisp)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -28,7 +28,7 @@
                "trivial-garbage"
                "float-features"
                "closer-mop"
-               "atomics")
+               (:version "atomic-protocol" "0.1.0"))
   :pathname "src"
   :serial t
   :components ((:file "package")
@@ -58,7 +58,7 @@
                (:file "component")))
 
 (defsystem "python-backend-cffi/sbcl"
-  :version "0.4.0"
+  :version "0.4.1"
   :description "The SBCL host of python-backend-cffi (x86-64, arm64)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -67,7 +67,7 @@
   :components ((:file "sbcl")))
 
 (defsystem "python-backend-cffi/ccl"
-  :version "0.4.0"
+  :version "0.4.1"
   :description "The CCL host of python-backend-cffi (Clozure CL 1.14, x86-64, arm64)"
   :author "Nikolai Matiushev"
   :license "MIT"

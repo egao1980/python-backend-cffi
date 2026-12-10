@@ -126,19 +126,30 @@ sys.modules['pbc_cache_dyn'] = pbc_cache_dyn")
 ;;; Python in this venv and defines the same packages.
 
 (defun child-asdf-forms ()
-  (let ((dirs (remove-duplicates
-               (loop for name in (asdf:registered-systems)
-                     for file = (ignore-errors (asdf:system-source-file (asdf:find-system name nil)))
-                     when file collect (uiop:native-namestring (uiop:pathname-directory-pathname file)))
-               :test #'string=))
-        (translations (loop for entry in (first asdf::*output-translations*)
-                            when (every (lambda (x) (or (eq x t) (pathnamep x))) entry)
-                              collect entry)))
+  "Forms that give a new Lisp this image's systems: the same .asd file for each
+(two package directories can both hold a cffi.asd; the directory order must
+not pick the other version), the directories as a fallback, the same fasls."
+  (let* ((files (loop for name in (asdf:registered-systems)
+                      for file = (ignore-errors (asdf:system-source-file (asdf:find-system name nil)))
+                      when (and file (string= name (asdf:primary-system-name name)))
+                        collect (cons name (uiop:native-namestring file))))
+         (dirs (remove-duplicates
+                (loop for entry in files
+                      collect (uiop:native-namestring (uiop:pathname-directory-pathname (cdr entry))))
+                :test #'string=))
+         (translations (loop for entry in (first asdf::*output-translations*)
+                             when (every (lambda (x) (or (eq x t) (pathnamep x))) entry)
+                               collect entry)))
     (with-standard-io-syntax
       (list "(require :asdf)"
             (format nil "(asdf:initialize-source-registry '~S)"
                     `(:source-registry ,@(loop for d in dirs collect (list :directory d))
                                        :inherit-configuration))
+            (format nil "(let ((files '~S))
+  (push (lambda (name)
+          (let ((file (cdr (assoc (asdf:primary-system-name name) files :test (function string=)))))
+            (and file (probe-file file))))
+        asdf:*system-definition-search-functions*))" files)
             (format nil "(asdf:initialize-output-translations '~S)"
                     `(:output-translations ,@translations :inherit-configuration))))))
 
@@ -163,6 +174,16 @@ sys.modules['pbc_cache_dyn'] = pbc_cache_dyn")
                         :output :string :error-output :output :ignore-error-status t)
     (declare (ignore err))
     (values out code)))
+
+(defun child-failure-excerpt (output)
+  "The part of a failed child's OUTPUT that says why: from the first
+\"Unhandled\" / \"debugger invoked\" / \"Error\" line, else the tail."
+  (let ((at (let ((found (remove nil (mapcar (lambda (marker) (search marker output))
+                                             '("Unhandled" "debugger invoked" "Error")))))
+              (and found (reduce #'min found)))))
+    (if at
+        (subseq output at (min (length output) (+ at 2000)))
+        (subseq output (max 0 (- (length output) 2000))))))
 
 (defun child-result (output)
   "The form after the PBC-CHILD-RESULT marker in OUTPUT, or NIL."
@@ -217,7 +238,7 @@ sys.modules['pbc_cache_dyn'] = pbc_cache_dyn")
           (ok (and (eql code 0) result)
               (format nil "the new process ran (exit ~A)~@[: ~A~]" code
                       (and (not (and (eql code 0) result))
-                           (subseq output (max 0 (- (length output) 3000))))))
+                           (child-failure-excerpt output))))
           (when result
             (destructuring-bind (third stats &optional import live cached stats2) result
               (ok (eql third 4) "the cached wrapper works there")

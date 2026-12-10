@@ -29,20 +29,17 @@
 ;;; Decrefs from finalizers: the GC's thread never calls Python. Drained by
 ;;; the next WITH-PYTHON, on whatever thread. Lock-free (#32): some Lisps run
 ;;; finalizers on the allocating thread, which may be inside the queue code
-;;; already; a CAS loop just retries.
-(defvar *release-queue* '())
+;;; already; atomic-protocol's push (a CAS loop) just retries.
+(defvar *release-queue* (stack-atomic:make-atomic-reference :value '()))
 
 (defun %enqueue-release (pointer)
   "Queue POINTER's decref, or a function to call under the GIL (buffer releases)."
-  (loop for old = *release-queue*
-        until (atomics:cas *release-queue* old (cons pointer old)))
+  (stack-atomic:atomic-push pointer *release-queue*)
   nil)
 
 (defun %take-releases ()
   "Empty the queue. → its items, newest first."
-  (loop for old = *release-queue*
-        until (atomics:cas *release-queue* old '())
-        finally (return old)))
+  (stack-atomic:atomic-pop-all *release-queue*))
 
 (defun %drain-releases ()
   "Decref every queued pointer, call every queued function. Under the GIL. → how many."

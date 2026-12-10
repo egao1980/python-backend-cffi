@@ -102,6 +102,8 @@
     (py:py-exec "import sys; pbc_q_probe = object()")
     (flet ((refs () (py:py-eval "sys.getrefcount(pbc_q_probe)")))
       (let ((base (refs)))
+        (ok (member (stack-atomic:atomic-implementation) '(:sbcl :ccl :ecl :abcl))
+            (format nil "atomic-protocol is lock-free here (~S)" (stack-atomic:atomic-implementation)))
         ;; #32: a finalizer run synchronously while the release lock is held
         ;; (ECL runs finalizers on the allocating thread). 0.2.0 took that lock
         ;; to push: a recursive lock error, or a deadlock.

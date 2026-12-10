@@ -1109,3 +1109,13 @@ smoke: all ok
 ```
 
 Lock: python-backend-cffi 0.4.0, cffi 0.24.1.1, asdf-python 0.4.2.
+
+## 0.4.1: atomic-protocol for the release queue (2026-12-10)
+
+- `atomics` dropped; `(:version "atomic-protocol" "0.1.0")`: `*release-queue*` is an
+  atomic reference, `atomic-push` / `atomic-pop-all` (lock-free on SBCL, CCL, ECL, ABCL).
+  Closes #35 (the CAS part of ABCL support); cl-stack#748 entry.
+- `release-queue-is-lock-free` also checks `(stack-atomic:atomic-implementation)` is a
+  lock-free one.
+- Local, macOS arm64, numpy on: SBCL 2.6.11 3.14 956 checks, 3.14t 956; CCL 1.14 3.14
+  1011, 3.14t 1009; all 4 suites passed each.
