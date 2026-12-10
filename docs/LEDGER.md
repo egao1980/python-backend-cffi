@@ -1187,3 +1187,14 @@ ECL bugs met (pure-ECL repros in the issue):
 - `(setf (documentation sym 'function) …)` stores nothing. Worked around.
 - `update-dependent` runs before the class is reinitialized (stale precedence list).
   Worked around (deferred refresh).
+
+Release 0.5.0:
+
+- PR #45, CI run 48558524180: all legs green, `ecl-linux` 3.14 and 3.14t included; the
+  macOS SBCL leg failed once on a GHCR 503 while fetching the client and passed on rerun
+  (attempt 2). Publish run 48562180160 green; `cl-repo info python-backend-cffi:0.5.0`
+  provides `python-backend-cffi/ecl`.
+- Registry smoke on ECL (`pbc-smoke-050-ecl`, Python 3.15): all checks ok. Without
+  `stop-python` before `ext:quit` it ends with "Attempted to give up lock … not owned"
+  from the async pool's idle threads: an ECL bug (pure-ECL repro on #44); README Limits
+  says to stop Python first.
