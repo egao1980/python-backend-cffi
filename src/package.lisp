@@ -190,6 +190,12 @@
    #:host-build-failed
    #:host-build-failed-host
    #:host-build-failed-reason
+   #:host-cannot-run-python
+   #:host-cannot-run-python-host
+   #:host-cannot-run-python-version
+   #:host-cannot-run-python-reason
+   #:host-check-python
+   #:host-class-slot-names
    ;; component
    #:cffi-python
    #:cffi-python-from

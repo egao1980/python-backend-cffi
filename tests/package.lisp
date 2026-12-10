@@ -106,6 +106,12 @@ else an explicit skip naming what is missing."
   "BODY when the host has one of CAPABILITIES, else a skip that says why."
   `(%capability-gate ',capabilities t (lambda () ,@body)))
 
+(defmacro test-part (&body body)
+  "BODY as a function of its own. ABCL 1.9's compiler cannot branch past 32 KiB
+inside one method, and a long DEFTEST body (dozens of OK forms) grows past
+that: parts keep each method small. The checks are the same."
+  `(funcall (identity (lambda () ,@body))))
+
 (defun same-file-p (a b)
   (equal (uiop:truename* (uiop:parse-native-namestring a))
          (uiop:truename* (uiop:parse-native-namestring b))))
@@ -118,7 +124,14 @@ Python too)."
   #+ccl (trivial-garbage:finalize (list :nudge) (lambda ()))
   (trivial-garbage:gc :full t)
   ;; ECL: the host's finalizer thread runs them after the GC; wait for it.
-  #+ecl (loop repeat 2000 until (py::ecl-finalizers-idle-p) do (sleep 0.001)))
+  #+ecl (loop repeat 2000 until (py::ecl-finalizers-idle-p) do (sleep 0.001))
+  ;; ABCL: System.gc() is a request, and ABCL's finalizer thread runs the
+  ;; finalizers later: GC until a fresh one has run, twice.
+  #+abcl (dotimes (round 2)
+           (let ((done (list nil)))
+             (trivial-garbage:finalize (list :probe) (lambda () (setf (car done) t)))
+             (loop repeat 500 until (car done)
+                   do (trivial-garbage:gc :full t) (sleep 0.01)))))
 
 (defun ccl-weak-first-key (table)
   "CCL: the key in the first pair of the weak-key hash table TABLE, else NIL.

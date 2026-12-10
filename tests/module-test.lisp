@@ -17,7 +17,8 @@
     (princ-to-string #+sbcl (sb-kernel:%fun-lambda-list f)
                      #+ccl (ccl:arglist f)
                      #+ecl (ext:function-lambda-list f)
-                     #-(or sbcl ccl ecl) (error "no lambda lists on ~A" f))))
+                     #+abcl (ext:arglist f)
+                     #-(or sbcl ccl ecl abcl) (error "no lambda lists on ~A" f))))
 
 (defun wdoc (package name)
   (or (documentation (find-symbol name package) 'function) ""))

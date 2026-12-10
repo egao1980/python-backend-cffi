@@ -31,6 +31,7 @@
          (class (runtime-class-for (getf info :version-list) (getf info :free-threaded)))
          (library (find-libpython info)))
     (declare (ignore class))
+    (host-check-python *host* (getf info :version-list) (getf info :free-threaded))
     (load-libpython library)
     (let ((runtime (detect-runtime info library dir)))
       (with-float-traps-masked

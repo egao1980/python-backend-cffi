@@ -192,6 +192,165 @@ def pbc_deep_python():
             "deep Python recursion on a host thread: RecursionError"))
       ))
 
+;;; ABCL
+
+(defmacro with-abcl (&body body)
+  `(if (equal (py:host-name py:*host*) "ABCL")
+       (progn ,@body)
+       (skip (format nil "not the ABCL host (~A)" (py:host-name py:*host*)))))
+
+(defun python-thread-count ()
+  "Live Java threads in the host's Python thread group."
+  #+abcl (java:jcall "activeCount" py::*python-thread-group*)
+  #-abcl 0)
+
+(defparameter *deep-mixed-recursion* "import sys
+def pbc_mixed_depth(lisp_step, n):
+    # Python -> Lisp -> Python ... until RecursionError or a Lisp error ends it.
+    try:
+        return lisp_step(n)
+    except RecursionError:
+        return 'RecursionError'
+def pbc_deep_python():
+    sys.setrecursionlimit(1000000)
+    def f(n):
+        return next(map(f, [n + 1]))
+    try:
+        f(0)
+        return 'no error'
+    except RecursionError:
+        return 'RecursionError'
+def pbc_deep_repr():
+    x = []
+    for _ in range(1000000):
+        x = [x]
+    try:
+        repr(x)
+        return 'no error'
+    except RecursionError:
+        return 'RecursionError'
+def pbc_in_thread(f):
+    import threading
+    out = []
+    t = threading.Thread(target=lambda: out.append(f())); t.start(); t.join()
+    return out[0]")
+
+(defun mixed-recursion-step (n)
+  "One Lisp level of Python -> Lisp -> Python recursion; → how it ended."
+  (handler-case (py:py-call "pbc_mixed_depth" #'mixed-recursion-step (1+ n))
+    (py:python-error (e) (if (search "RecursionError" (princ-to-string e)) "RecursionError" (princ-to-string e)))
+    (storage-condition () "storage-condition")))
+
+(defun python-stack-ok-p (result)
+  (member result '("RecursionError" "storage-condition") :test #'equal))
+
+(deftest abcl-host-capabilities
+  (with-abcl
+    #+abcl
+    (progn
+      (ok (eq (type-of py:*host*) 'py::abcl-host) "the umbrella loaded the ABCL host")
+      (ok (equal (sort (copy-list (py:host-capabilities)) #'string<)
+                 '(:exact-exits :foreign-thread-callbacks))
+          (format nil "ABCL: ~S" (py:host-capabilities)))
+      (ok (not (py:host-capable-p :pinned-views)) "no pinned views: :lisp buffers take COPY-BUFFER")
+      (ok (not (py:host-capable-p :stable-lisp-buffers)) "Java arrays move")
+      (ok (eq (py:host-function-name py:*host* #'core-source-files) 'core-source-files) "function names")
+      (ok (= 8 (cffi:foreign-type-size :size)) "CFFI's :size is 8 bytes (trivial-features 1.0.1+)")
+      (ok (equal (py:host-fasl-type py:*host*) "abcl") "module cache: ABCL fasls")
+      ;; Stack bounds: the pthread stack minus the JVM's zones, on a new thread too.
+      (destructuring-bind (start size low high)
+          (bt2:join-thread (bt2:make-thread
+                            (lambda ()
+                              (multiple-value-bind (start size) (py:host-thread-stack-bounds py:*host*)
+                                (multiple-value-bind (low high) (py::pthread-stack)
+                                  (list start size low high))))))
+        (ok (and (integerp start) (= start (+ low py::*jvm-stack-reserve*)) (= (+ start size) high))
+            (format nil "stack bounds: pthread [#x~X, #x~X) minus ~D KiB" low high
+                    (floor py::*jvm-stack-reserve* 1024))))
+      (ok (<= (* 64 1024) py::*jvm-stack-reserve* (* 4 1024 1024))
+          (format nil "JVM zones: ~D KiB" (floor py::*jvm-stack-reserve* 1024)))
+      ;; Finalizers run on ABCL's finalizer thread.
+      (ok (not (py:host-finalizer-thread-p py:*host*)) "this thread is no finalizer thread")
+      (let ((lock (bt2:make-lock)) (seen '()))
+        (dotimes (i 200)
+          (trivial-garbage:finalize (make-array 50)
+                                    (lambda ()
+                                      (let ((fin (py:host-finalizer-thread-p py:*host*)))
+                                        (bt2:with-lock-held (lock) (push fin seen))))))
+        (loop repeat 50 until (bt2:with-lock-held (lock) seen) do (full-gc))
+        (let ((seen (bt2:with-lock-held (lock) (copy-list seen))))
+          (ok (and seen (every #'identity seen))
+              (format nil "~D finalizers ran, all on the finalizer thread" (length seen)))))
+      ;; Python 3.13 with small Java thread stacks: a clear condition, CONTINUE.
+      (let ((py::*python-3.13-thread-stack-kib* most-positive-fixnum))
+        (ok (signals (py:host-check-python py:*host* '(3 13 5) nil) 'py:host-cannot-run-python)
+            "Python 3.13 with small Java stacks: HOST-CANNOT-RUN-PYTHON")
+        (ok (null (handler-bind ((py:host-cannot-run-python #'continue))
+                    (py:host-check-python py:*host* '(3 13 5) nil)))
+            "CONTINUE starts it anyway")
+        (ok (null (py:host-check-python py:*host* '(3 14 0) nil)) "3.14: no condition")))))
+
+(deftest abcl-foreign-threads-released
+  (with-abcl
+    (with-python-test
+      (with-capabilities (:foreign-thread-callbacks)
+        (py:py-exec "import threading
+def pbc_abcl_threads(f, n):
+    out = [None] * n
+    def run(k): out[k] = f(k)
+    ts = [threading.Thread(target=run, args=(k,)) for k in range(n)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    return out")
+        (let ((before (python-thread-count))
+              (seen (make-hash-table :test 'eq))
+              (lock (bt2:make-lock)))
+          (ok (equal (py:py-call "pbc_abcl_threads"
+                                 (lambda (k)
+                                   (bt2:with-lock-held (lock) (setf (gethash (bt2:current-thread) seen) t))
+                                   (* k k))
+                                 8)
+                     '(0 1 4 9 16 25 36 49))
+              "8 Python threads call Lisp")
+          (ok (= 8 (hash-table-count seen)) (format nil "one Lisp thread each (~D)" (hash-table-count seen)))
+          ;; Thread.join returns before JNA detaches the thread.
+          (loop repeat 300 until (<= (python-thread-count) before) do (sleep 0.01))
+          (ok (<= (python-thread-count) before)
+              (format nil "JNA detached them as they ended (~D attached, ~D before)" (python-thread-count) before))
+          #+abcl
+          (progn
+            (py::sweep-ended-lisp-threads)
+            (let ((n (py::lisp-thread-count)))
+              (dotimes (i 3) (py:py-call "pbc_abcl_threads" (lambda (k) k) 8))
+              (loop repeat 300 until (<= (python-thread-count) before) do (sleep 0.01))
+              (py::sweep-ended-lisp-threads)
+              (ok (<= (py::lisp-thread-count) n)
+                  (format nil "ABCL's thread table does not grow: ~D after 24 more Python threads (~D before)"
+                          (py::lisp-thread-count) n)))))))))
+
+(deftest abcl-deep-recursion
+  (with-abcl
+    (with-python-test
+      (if (eql 0 (search "3.13." (py:python-version)))
+          (skip "Python 3.13 has no stack bounds API: deep C recursion depends on -Xss (see README Limits)")
+          (progn
+            (py:py-exec *deep-mixed-recursion*)
+            (ok (equal (py:py-call "pbc_deep_python") "RecursionError") "deep Python recursion: RecursionError")
+            (ok (equal (py:py-call "pbc_deep_repr") "RecursionError") "deep C recursion (repr): RecursionError")
+            (ok (python-stack-ok-p (mixed-recursion-step 0))
+                "deep Python -> Lisp -> Python recursion on this thread ends cleanly")
+            (ok (equal (on-host-thread (lambda () (py:py-call "pbc_deep_repr"))) "RecursionError")
+                "deep C recursion on a host thread: RecursionError")
+            (ok (python-stack-ok-p (on-host-thread (lambda () (mixed-recursion-step 0))))
+                "deep Python -> Lisp -> Python recursion on a host thread ends cleanly")
+            (with-capabilities (:foreign-thread-callbacks)
+              (ok (equal (py:py-call "pbc_in_thread" (lambda () (py:py-call "pbc_deep_repr")))
+                         "RecursionError")
+                  "deep C recursion on a Python thread attached by a callback: RecursionError")
+              (ok (python-stack-ok-p (py:py-call "pbc_in_thread" (lambda () (mixed-recursion-step 0))))
+                  "deep Python -> Lisp -> Python recursion on a Python thread ends cleanly"))
+            (ok (eql (py:py-eval "1 + 1") 2) "Python works after"))))))
+
 (defun dlsym-default (name)
   "dlsym(RTLD_DEFAULT, NAME) as an address, or NIL."
   (let ((p (cffi:foreign-funcall "dlsym"

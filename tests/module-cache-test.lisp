@@ -166,7 +166,24 @@ not pick the other version), the directories as a fallback, the same fasls."
                   evals (list "--eval" "(ccl:quit 0)"))
     #+ecl (append (list (ecl-program-path) "--norc")
                   evals (list "--eval" "(ext:quit 0)"))
-    #-(or sbcl ccl ecl) (progn evals nil)))
+    #+abcl (append (abcl-java-command) (list "--noinit" "--noinform")
+                   evals (list "--eval" "(ext:quit :status 0)"))
+    #-(or sbcl ccl ecl abcl) (progn evals nil)))
+
+#+abcl
+(defun abcl-java-command ()
+  "java, this JVM's options and class path (JNA included), ABCL's main class."
+  (let* ((system "java.lang.System")
+         (home (java:jstatic "getProperty" system "java.home"))
+         (runtime (java:jstatic "getRuntimeMXBean" "java.lang.management.ManagementFactory"))
+         (options (java:jcall (java:jmethod "java.lang.management.RuntimeMXBean" "getInputArguments")
+                              runtime)))
+    (append (list (uiop:native-namestring
+                   (merge-pathnames "bin/java" (uiop:ensure-directory-pathname home))))
+            (loop for i below (java:jcall "size" options)
+                  collect (java:jcall "get" options i))
+            (list "-cp" (java:jstatic "getProperty" system "java.class.path")
+                  "org.armedbear.lisp.Main"))))
 
 #+ecl
 (defun ecl-program-path ()
