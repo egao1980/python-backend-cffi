@@ -97,8 +97,7 @@ jobs:
         UV_PYTHON_PREFERENCE=only-managed
 
   # ECL 26.5.5 on Linux x86-64 (src/hosts/ecl.lisp): the C shim (exits,
-  # Python-thread trampolines, host threads, finalizers). No macOS ECL leg: the
-  # self-hosted Mac's Roswell has no ECL.
+  # Python-thread trampolines, host threads, finalizers). macOS: ecl-macos.
   ecl-linux:
     strategy:
       fail-fast: false
@@ -155,6 +154,40 @@ jobs:
         with:
           lisp: ${{ env.CL_REPOSITORY_LISP }}
       - name: Test in CCL
+        run: |
+          set -euo pipefail
+          : "${CL_REPOSITORY_DEST:?}"
+          client="${CL_REPOSITORY_CLIENT_DIR:-$(ls -d "$CL_REPOSITORY_DEST"/cl-oci-*/ | sort -V | tail -1)}"
+          ros -L "$CL_REPOSITORY_LISP" -e '(format t "~&lisp ~A ~A~%" (lisp-implementation-type) (lisp-implementation-version))' -q
+          ros -L "$CL_REPOSITORY_LISP" +Q -- "${client%/}/roswell/cl-repo.ros" test </dev/null
+
+  # ECL 26.5.5 on the self-hosted Mac only (arm64, shared Roswell: never
+  # ros install / ros use there). Skipped when the Mac is away.
+  ecl-macos:
+    needs: route
+    if: needs.route.outputs.self-hosted == 'true'
+    runs-on: ${{ fromJSON(needs.route.outputs.map)['macos-latest'] }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      packages: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CL_REPOSITORY_LISP: ecl/26.5.5
+      CL_REPO_CLIENT_TREE: install
+      PYTHON_BACKEND_CFFI_PYTHON: "3.14"
+      PYTHON_BACKEND_CFFI_NUMPY: "1"
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: egao1980/cl-repository/.github/actions/setup-lisp@main
+        with:
+          lisp: ${{ env.CL_REPOSITORY_LISP }}
+      - name: Test in ECL
         run: |
           set -euo pipefail
           : "${CL_REPOSITORY_DEST:?}"

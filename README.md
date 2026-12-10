@@ -676,7 +676,7 @@ packages, same API.
 | zero-copy `:static` / `:foreign` | yes | yes | yes | `:foreign` (`:static :f64` fails in buffer-protocol on ABCL) |
 | float traps | masked around calls | masked around calls (x86-64); none on arm64 | masked around calls | none (JVM) |
 | stack bounds for CPython 3.14+ | SBCL's own C stack | nothing needed | nothing needed (host threads get 8 MiB+ stacks) | pthread stack minus the JVM guard zones |
-| tested (CI) | Linux, macOS, Windows × 3.13–3.15t | Linux x86-64 × 3.14, 3.14t; macOS arm64 × 3.14 (local: 3.13–3.15t) | Linux x86-64 × 3.14, 3.14t (local macOS arm64: 3.13, 3.14, 3.15, 3.14t, 3.15t) | |
+| tested (CI) | Linux, macOS, Windows × 3.13–3.15t | Linux x86-64 × 3.14, 3.14t; macOS arm64 × 3.14 (local: 3.13–3.15t) | Linux x86-64 × 3.14, 3.14t; macOS arm64 × 3.14 (self-hosted Mac; local: 3.13, 3.14, 3.15, 3.14t, 3.15t) | |
 
 `(py:host-capabilities)` lists what the running host has. Without a
 capability: exits end as `lisp-exit-lost`; `:lisp` buffers signal
@@ -768,8 +768,8 @@ non-local exits; its failures name the Lisp version). CCL 1.14 runs on Linux
 x86-64 × 3.14, 3.14t and on a self-hosted Mac (arm64) × 3.14; on CCL,
 `ccl-exits-test` guards the exit internals. Run CCL locally with
 `ros -L ccl-bin/1.14 +Q -- <client>/roswell/cl-repo.ros test`. ECL 26.5.5
-runs on Linux x86-64 × 3.14, 3.14t (`ecl-exits-test` guards its exit
-internals); locally run `cl-repo ecl`, then `(asdf:test-system
+runs on Linux x86-64 × 3.14, 3.14t and on the self-hosted Mac × 3.14
+(`ecl-exits-test` guards its exit internals); locally run `cl-repo ecl`, then `(asdf:test-system
 "python-backend-cffi/tests")`. Tests that need a host
 capability skip with a message naming it; `host-test` checks the core has no
 `sb-` symbols and runs a null host (defaults only) next to the real one.
