@@ -140,6 +140,7 @@
    #:python-error-exception
    ;; modules and classes (P5)
    #:define-python-module
+   #:*module-cache*
    #:python-name-to-lisp
    #:call-when-python-runs
    #:install-python-package

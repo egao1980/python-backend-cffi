@@ -84,6 +84,7 @@
                (:file "context-test")
                (:file "buffer-test")
                (:file "module-test")
+               (:file "module-cache-test")
                (:file "class-test")
                (:file "clos-type-test")
                (:file "readme-test")

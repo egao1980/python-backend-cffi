@@ -66,6 +66,41 @@ def submodules(module):
         return []
     return sorted(m.name for m in pkgutil.iter_modules(path) if not m.name.startswith('_'))
 
+def fingerprint(module):
+    '''What a cached introspection of module depends on, as a string: name,
+    versions, its files' mtimes and sizes, the interpreter.'''
+    import os, sys, sysconfig
+    name = module.__name__
+    top = sys.modules.get(name.partition('.')[0], module)
+    version = getattr(module, '__version__', None) or getattr(top, '__version__', None)
+    try:
+        import importlib.metadata
+        dist = importlib.metadata.version(top.__name__)
+    except Exception:
+        dist = None
+    files = []
+    if isinstance(getattr(module, '__file__', None), str):
+        files.append(module.__file__)
+    for d in getattr(module, '__path__', None) or ():
+        try:
+            files.extend(os.path.join(d, e) for e in sorted(os.listdir(d))
+                         if e.endswith(('.py', '.pyi', '.so', '.pyd')))
+        except (OSError, TypeError):
+            pass
+    stats = []
+    for f in files:
+        try:
+            st = os.stat(f)
+            stats.append((f, st.st_mtime_ns, st.st_size))
+        except OSError:
+            stats.append((f, None, None))
+    return repr((name, str(version), dist, stats, sys.version, sys.prefix,
+                 sysconfig.get_config_var('Py_GIL_DISABLED')))
+
+def cache_digest(text):
+    import hashlib
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()[:24]
+
 def import_module(name, reload):
     module = importlib.import_module(name)
     return importlib.reload(module) if reload else module
@@ -300,8 +335,9 @@ would be inherited or special / constant / a symbol macro (then uninterned)."
             (equal flavour "asyncgen") doc)))
 
 (defun %wrapper-lambda (symbol binding name params doc package &optional result)
-  "The NAMED-LAMBDA form calling BINDING's NAME. PARAMS: ((name kind default-p) …)
-or NIL (no signature: (&rest args), as PY-CALL). RESULT: NIL, or a function
+  "The NAMED-LAMBDA form calling BINDING's NAME (BINDING: a form giving the
+MODULE-BINDING). PARAMS: ((name kind default-p) …) or NIL (no signature:
+(&rest args), as PY-CALL). RESULT: NIL, or a function
 name called with the raw result and BINDING's options (the async system's
 coroutine wrappers, through the spec key :COROUTINE-RESULT)."
   (labels ((call (form)
@@ -381,16 +417,10 @@ coroutine wrappers, through the spec key :COROUTINE-RESULT)."
 (defun %entry-list (entry)
   (coerce entry 'list))
 
-(defun %introspect (binding)
-  "Define BINDING's wrappers from the live module. → the symbols."
+(defun %wrapper-definitions (binding module binding-form)
+  "((symbol lambda-form doc) …) for MODULE's public names, from introspection.
+BINDING-FORM, evaluated, gives BINDING inside the wrappers."
   (let* ((options (%binding-options binding))
-         (reload (getf options :reload))
-         (module (if reload
-                     (let ((object (%import-module binding :reload t)))
-                       (setf (%binding-object binding) object
-                             (%binding-runtime binding) (current-runtime))
-                       object)
-                     (%binding-module-object binding)))
          (only (getf options :only))
          (declared (getf options :functions))
          (entries (mapcar #'%entry-list
@@ -400,7 +430,7 @@ coroutine wrappers, through the spec key :COROUTINE-RESULT)."
          (package (find-package (%binding-package binding)))
          (prefix (getf options :prefix))
          (taken (make-hash-table :test 'equal))
-         (symbols '()))
+         (definitions '()))
     (dolist (entry entries)
       (destructuring-bind (name kind params signature doc flavour) entry
         (let* ((kebab (%prefixed prefix (python-name-to-lisp name)))
@@ -408,27 +438,208 @@ coroutine wrappers, through the spec key :COROUTINE-RESULT)."
           (unless (gethash lisp-name taken)
             (setf (gethash lisp-name taken) name)
             (let ((symbol (%module-symbol package lisp-name)))
-              (if (equal kind "constant")
-                  (%define-function symbol
-                                    (%compile-wrapper
-                                     `(sb-int:named-lambda ,symbol ()
-                                        (%module-value ,binding ,name)))
-                                    (format nil "The value of ~A, read on each call."
-                                            (%qualified-name binding name)))
-                  (let ((doc (%wrapper-doc binding name kind signature doc flavour)))
-                    (%define-function symbol
-                                      (%compile-wrapper
-                                       (%wrapper-lambda symbol binding name
-                                                        (mapcar #'%entry-list params) doc package
-                                                        (and (equal flavour "coroutine")
-                                                             (getf options :coroutine-result))))
-                                      doc)))
-              (push symbol symbols))))))
+              (push (if (equal kind "constant")
+                        (list symbol
+                              `(sb-int:named-lambda ,symbol ()
+                                 (%module-value ,binding-form ,name))
+                              (format nil "The value of ~A, read on each call."
+                                      (%qualified-name binding name)))
+                        (let ((doc (%wrapper-doc binding name kind signature doc flavour)))
+                          (list symbol
+                                (%wrapper-lambda symbol binding-form name
+                                                 (mapcar #'%entry-list params) doc package
+                                                 (and (equal flavour "coroutine")
+                                                      (getf options :coroutine-result)))
+                                doc)))
+                    definitions))))))
+    (nreverse definitions)))
+
+(defun %introspect (binding)
+  "Define BINDING's wrappers: from the module cache when it is valid, else from
+the live module (and write the cache). → the symbols."
+  (let* ((options (%binding-options binding))
+         (reload (getf options :reload))
+         (module (if reload
+                     (let ((object (%import-module binding :reload t)))
+                       (setf (%binding-object binding) object
+                             (%binding-runtime binding) (current-runtime))
+                       object)
+                     (%binding-module-object binding)))
+         (cache (and (not reload) (getf options :cache t) (%module-cache-file binding module)))
+         (symbols (multiple-value-bind (symbols cached)
+                      (if cache (%cached-wrappers binding module cache) (values nil nil))
+                    (if cached
+                        symbols
+                        (loop for (symbol form doc) in (%wrapper-definitions binding module binding)
+                              do (%define-function symbol (%compile-wrapper form) doc)
+                              collect symbol)))))
     ;; Names gone since the last introspection (a reload) go too.
     (dolist (old (%binding-symbols binding))
       (unless (member old symbols)
         (fmakunbound old)))
-    (setf (%binding-symbols binding) (nreverse symbols))))
+    (setf (%binding-symbols binding) symbols)))
+
+;;; Module cache (#18). Wrapping numpy compiles ~480 wrappers (~0.25 s warm),
+;;; at every start, since fasls carry no module contents. The cache keeps the
+;;; compiled wrappers in a fasl of their own, one per (package, options,
+;;; module files and versions, Python build, library and Lisp version), under
+;;; the venv's .asdf-python/. Its first form checks the key; any failure to
+;;; load means live introspection again.
+
+(defvar *module-cache* t
+  "Cache of DEFINE-PYTHON-MODULE wrappers: T (under the venv's .asdf-python/,
+else the user cache dir), a directory, or NIL (off). The :CACHE NIL option
+turns it off for one module.")
+
+(defvar *module-cache-stats* (list :hit 0 :miss 0 :stale 0 :write-failed 0)
+  "Counters of the module cache, for tests and diagnosis.")
+
+(defconstant +module-cache-format+ 1
+  "Bumped when the wrapper code in cache fasls changes shape.")
+
+(defvar *module-cache-key* nil "The key a cache fasl being loaded must carry.")
+(defvar *module-cache-symbols* nil "Symbols a cache fasl being loaded defined.")
+
+(defun %count (event)
+  (incf (getf *module-cache-stats* event 0)))
+
+(defun %module-cache-directory ()
+  (typecase *module-cache*
+    (null nil)
+    ((or pathname string) (uiop:ensure-directory-pathname *module-cache*))
+    (t (let ((venv (runtime-venv (current-runtime))))
+         (if venv
+             (merge-pathnames ".asdf-python/python-backend-cffi/modules/"
+                              (uiop:ensure-directory-pathname venv))
+             (uiop:xdg-cache-home "common-lisp/python-backend-cffi/modules/"))))))
+
+(defun %file-safe (name)
+  (map 'string (lambda (c) (if (or (alphanumericp c) (find c "-_")) c #\_)) name))
+
+(defun %module-cache-files (dir package-name)
+  "Cache fasls of PACKAGE-NAME in DIR."
+  (let ((prefix (format nil "~A@" (%file-safe package-name))))
+    (remove-if-not (lambda (p)
+                     (and (equal (pathname-type p) "fasl")
+                          (eql (mismatch prefix (pathname-name p)) (length prefix))))
+                   (uiop:directory-files dir))))
+
+(defun %module-cache-file (binding module)
+  "(path . key) of BINDING's cache fasl, or NIL when the cache is off or the
+module cannot be fingerprinted."
+  (let ((dir (%module-cache-directory)))
+    (when dir
+      (handler-case
+          (let* ((options (%binding-options binding))
+                 (key (with-standard-io-syntax
+                        (let ((*print-readably* nil)) ; plain "…" for base strings too
+                         (prin1-to-string
+                         (list +module-cache-format+
+                               (asdf:component-version (asdf:find-system "python-backend-cffi"))
+                               (lisp-implementation-type) (lisp-implementation-version)
+                               (machine-type) (software-type)
+                               (%binding-package binding)
+                               ;; Every option but these shapes the wrappers.
+                               (loop for (k v) on options by #'cddr
+                                     unless (member k '(:cache :reload)) append (list k v))
+                               (py-funcall (%interop "fingerprint") module))))))
+                 (digest (py-funcall (%interop "cache_digest") key)))
+            (cons (merge-pathnames
+                   (make-pathname :name (format nil "~A@~A" (%file-safe (%binding-package binding)) digest)
+                                  :type "fasl")
+                   dir)
+                  key))
+        (error () nil)))))
+
+(defun %module-cache-check (key)
+  "First form of a cache fasl."
+  (unless (equal key *module-cache-key*)
+    (throw '%module-cache-stale nil)))
+
+(defun %module-cache-binding (package-name)
+  (or (gethash package-name *module-bindings*)
+      (error "No Python module binding for package ~A." package-name)))
+
+(defun %module-cache-define (package-name lisp-name function doc)
+  "A wrapper form of a cache fasl."
+  (let ((symbol (%module-symbol (find-package package-name) lisp-name)))
+    (%define-function symbol function doc)
+    (push symbol *module-cache-symbols*)))
+
+(defun %cached-wrappers (binding module cache)
+  "Define BINDING's wrappers through the cache: load it, else write and load
+it. → the symbols and T, or NIL NIL (cache unusable: introspect live)."
+  (multiple-value-bind (symbols loaded) (%load-module-cache binding cache)
+    (cond (loaded (%count :hit) (values symbols t))
+          (t (%write-module-cache binding module cache)))))
+
+(defun %load-module-cache (binding cache)
+  "Define BINDING's wrappers from the fasl CACHE names. → the symbols and T, or
+NIL NIL (no file, stale, unreadable: then it is deleted)."
+  (let ((path (car cache)))
+    (when (probe-file path)
+      (let* ((*module-cache-key* (cdr cache))
+             (*module-cache-symbols* '())
+             (loaded (handler-case
+                         (catch '%module-cache-stale
+                           (handler-bind ((warning #'muffle-warning))
+                             (load path :verbose nil :print nil))
+                           t)
+                       (error () nil))))
+        (cond (loaded
+               (values (reverse *module-cache-symbols*) t))
+              (t
+               (%count :stale)
+               (ignore-errors (delete-file path))
+               ;; A half-loaded fasl: its names go unless introspection makes them again.
+               (setf (%binding-symbols binding)
+                     (union (%binding-symbols binding) *module-cache-symbols*))
+               (values nil nil)))))))
+
+(defun %write-module-cache (binding module cache)
+  "Introspect, compile the wrappers into the cache fasl and load it. → the
+symbols and T, or NIL NIL when the cache could not be written."
+  (%count :miss)
+  (let* ((path (car cache))
+         (dir (uiop:pathname-directory-pathname path))
+         (package-name (%binding-package binding))
+         (tag (format nil "~36R" (random (expt 36 8) (make-random-state t))))
+         (source (merge-pathnames (make-pathname :name (format nil "tmp-~A-~A" tag (%file-safe package-name))
+                                                 :type "lisp")
+                                  dir))
+         (fasl (make-pathname :type "fasl" :defaults source))
+         (definitions (%wrapper-definitions
+                       binding module `(load-time-value (%module-cache-binding ,package-name) t))))
+    (flet ((cleanup () (ignore-errors (delete-file source)) (ignore-errors (delete-file fasl))))
+      (handler-case
+          (progn
+            (ensure-directories-exist dir)
+            (with-open-file (out source :direction :output :if-exists :supersede
+                                        :external-format :utf-8)
+              (with-standard-io-syntax
+                (let ((*print-circle* t) (*print-readably* t))
+                  (prin1 `(%module-cache-check ,(cdr cache)) out)
+                  (terpri out)
+                  (loop for (symbol form doc) in definitions
+                        do (prin1 `(%module-cache-define ,package-name ,(symbol-name symbol) ,form ,doc) out)
+                           (terpri out)))))
+            (with-standard-io-syntax
+              (handler-bind ((warning #'muffle-warning))
+                (unless (compile-file source :output-file fasl :external-format :utf-8
+                                             :verbose nil :print nil)
+                  (error "compile-file failed"))))
+            (ignore-errors (delete-file source))
+            ;; Older caches of this package go.
+            (dolist (old (%module-cache-files dir package-name))
+              (ignore-errors (delete-file old)))
+            (rename-file fasl path)
+            (multiple-value-bind (symbols loaded) (%load-module-cache binding cache)
+              (unless loaded (error "the cache just written does not load"))
+              (values symbols t)))
+        (error ()
+          (%count :write-failed)
+          (cleanup)
+          (values nil nil))))))
 
 (defun %submodule-names (binding)
   (let ((wanted (getf (%binding-options binding) :submodules)))
@@ -472,7 +683,8 @@ every START-PYTHON (REGISTER). → the package."
     package))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  (defun %module-spec (module &key package only except prefix reload submodules functions)
+  (defun %module-spec (module &key package only except prefix reload submodules functions
+                                   (cache t))
     "The literal spec plist of DEFINE-PYTHON-MODULE's options (also used by
 the async system's DEFINE-PYTHON-ASYNC-MODULE, which appends its keys)."
     (flet ((names (x) (mapcar #'string x)))
@@ -483,9 +695,11 @@ the async system's DEFINE-PYTHON-ASYNC-MODULE, which appends its keys)."
             :prefix (and prefix (string prefix))
             :reload (and reload t)
             :submodules (if (eq submodules t) t (names submodules))
-            :functions (names functions)))))
+            :functions (names functions)
+            :cache (and cache t)))))
 
-(defmacro define-python-module (module &key package only except prefix reload submodules functions)
+(defmacro define-python-module (module &key package only except prefix reload submodules functions
+                                           (cache t))
   "Lisp functions for the Python MODULE's public names, in PACKAGE (a string
 designator, default MODULE upcased: \"os.path\" → OS.PATH; created when
 missing, symbols exported). Options are literal, not evaluated.
@@ -506,8 +720,13 @@ START-PYTHON. FUNCTIONS (Python names) are declared up front: their symbols
 and working stubs exist from load time on, so callers compile without
 undefined-function warnings and run before introspection. A missing module
 signals PYTHON-MODULE-NOT-FOUND (restarts INSTALL-PYTHON-PACKAGE, RETRY,
-CONTINUE)."
+CONTINUE).
+
+CACHE (default T): the compiled wrappers are kept in a cache fasl per module
+version and Python build (see *MODULE-CACHE*), so later starts skip the
+introspection; NIL turns that off for this module. RELOAD never uses it."
   `(eval-when (:compile-toplevel :load-toplevel :execute)
      (%define-python-module
       ',(%module-spec module :package package :only only :except except :prefix prefix
-                             :reload reload :submodules submodules :functions functions))))
+                             :reload reload :submodules submodules :functions functions
+                             :cache cache))))

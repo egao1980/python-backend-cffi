@@ -1,0 +1,193 @@
+(in-package #:python-backend-cffi/tests)
+
+;;; #18: the module cache. Counters (py::*module-cache-stats*) say which path a
+;;; DEFINE-PYTHON-MODULE took; timings are printed only.
+
+(defun cache-count (event)
+  (getf py::*module-cache-stats* event 0))
+
+(defmacro counting ((&rest events) &body body)
+  "BODY, then the increase of each counter EVENT, as a plist."
+  (let ((before (gensym "BEFORE")))
+    `(let ((,before (copy-list py::*module-cache-stats*)))
+       ,@body
+       (list ,@(loop for e in events
+                     collect e
+                     collect `(- (cache-count ,e) (getf ,before ,e 0)))))))
+
+(defun cache-files (package-name)
+  (let ((dir (py::%module-cache-directory)))
+    (and dir (py::%module-cache-files dir package-name))))
+
+(defun write-cache-module (dir source &optional (name "pbc_cache_mod"))
+  (with-open-file (out (make-pathname :name name :type "py" :defaults dir)
+                       :direction :output :if-exists :supersede)
+    (write-string source out)))
+
+(defun forget-module (package-name module)
+  "As a new process would see MODULE: not imported, the binding without it."
+  (py:py-exec (format nil "import sys; sys.modules.pop('~A', None)" module))
+  (setf (py::%binding-runtime (gethash package-name py::*module-bindings*)) nil))
+
+(defun seconds-since (start)
+  (/ (- (get-internal-real-time) start) internal-time-units-per-second 1.0))
+
+(defmacro timed (&body body)
+  (let ((start (gensym "START")))
+    `(let ((,start (get-internal-real-time)))
+       ,@body
+       (seconds-since ,start))))
+
+(deftest module-cache-in-process
+  (with-python-test
+    (let ((dir (fresh-directory "modcache")))
+      (write-cache-module dir "def first(a, b=1):
+    '''First.'''
+    return a + b
+")
+      (py:py-call "sys.path.insert" 0 (uiop:native-namestring dir))
+      (ok (equal (counting (:miss :hit) (py:define-python-module "pbc_cache_mod" :package "PBC-CACHE"))
+                 '(:miss 1 :hit 0))
+          "first definition: introspected, cache written")
+      (ok (= (length (cache-files "PBC-CACHE")) 1) "one cache file")
+      (ok (eql (wcall "PBC-CACHE" "FIRST" 1) 2))
+      (ok (search "&KEY B" (arglist "PBC-CACHE" "FIRST")) (arglist "PBC-CACHE" "FIRST"))
+      (ok (equal (counting (:miss :hit) (py:define-python-module "pbc_cache_mod" :package "PBC-CACHE"))
+                 '(:miss 0 :hit 1))
+          "same module again: from the cache")
+      (ok (eql (wcall "PBC-CACHE" "FIRST" 1 :b 5) 6) "the cached wrapper works")
+      (ok (search "First." (wdoc "PBC-CACHE" "FIRST")) "with its docstring")
+      ;; The module changes on disk: new file contents, later mtime.
+      (write-cache-module dir "def first(a, b=1):
+    return a + b
+
+def second(x):
+    return x * 2
+")
+      (py:py-exec (format nil "import os, time; p = os.path.join(~S, 'pbc_cache_mod.py'); t = time.time() + 5; os.utime(p, (t, t))"
+                          (uiop:native-namestring dir)))
+      (forget-module "PBC-CACHE" "pbc_cache_mod")
+      (ok (equal (counting (:miss :hit) (py:define-python-module "pbc_cache_mod" :package "PBC-CACHE"))
+                 '(:miss 1 :hit 0))
+          "a changed module invalidates the cache")
+      (ok (eql (wcall "PBC-CACHE" "SECOND" 4) 8) "the new name is there")
+      (ok (= (length (cache-files "PBC-CACHE")) 1) "the old cache file is gone")
+      ;; A corrupt cache file is ignored, then replaced.
+      (with-open-file (out (first (cache-files "PBC-CACHE")) :direction :output :if-exists :supersede
+                                                               :element-type '(unsigned-byte 8))
+        (write-sequence (map '(vector (unsigned-byte 8)) #'char-code "not a fasl at all") out))
+      (ok (equal (counting (:stale :miss :hit) (py:define-python-module "pbc_cache_mod" :package "PBC-CACHE"))
+                 '(:stale 1 :miss 1 :hit 0))
+          "a corrupt cache file: ignored, introspected again")
+      (ok (eql (wcall "PBC-CACHE" "SECOND" 4) 8))
+      (ok (equal (counting (:hit) (py:define-python-module "pbc_cache_mod" :package "PBC-CACHE"))
+                 '(:hit 1))
+          "and cached again")
+      ;; Off: the special variable, the option.
+      (ok (equal (let ((py:*module-cache* nil))
+                   (counting (:miss :hit :stale) (py:define-python-module "pbc_cache_mod" :package "PBC-CACHE-OFF")))
+                 '(:miss 0 :hit 0 :stale 0))
+          "*module-cache* nil: no cache")
+      (ok (eql (wcall "PBC-CACHE-OFF" "SECOND" 1) 2))
+      (ok (equal (counting (:miss :hit) (py:define-python-module "pbc_cache_mod" :package "PBC-CACHE-OFF2" :cache nil))
+                 '(:miss 0 :hit 0))
+          ":cache nil: no cache")
+      (ok (null (cache-files "PBC-CACHE-OFF2")))
+      ;; Another directory.
+      (let ((other (merge-pathnames "cache/" dir)))
+        (let ((py:*module-cache* other))
+          (py:define-python-module "pbc_cache_mod" :package "PBC-CACHE-DIR")
+          (ok (= (length (cache-files "PBC-CACHE-DIR")) 1) "*module-cache* a directory: the cache is there"))))))
+
+;;; A new SBCL process loads python-backend-cffi from the same fasls, starts
+;;; Python in this venv and defines the same packages.
+
+(defun child-asdf-forms ()
+  (let ((dirs (remove-duplicates
+               (loop for name in (asdf:registered-systems)
+                     for file = (ignore-errors (asdf:system-source-file (asdf:find-system name nil)))
+                     when file collect (uiop:native-namestring (uiop:pathname-directory-pathname file)))
+               :test #'string=))
+        (translations (loop for entry in (first asdf::*output-translations*)
+                            when (every (lambda (x) (or (eq x t) (pathnamep x))) entry)
+                              collect entry)))
+    (with-standard-io-syntax
+      (list "(require :asdf)"
+            (format nil "(asdf:initialize-source-registry '~S)"
+                    `(:source-registry ,@(loop for d in dirs collect (list :directory d))
+                                       :inherit-configuration))
+            (format nil "(asdf:initialize-output-translations '~S)"
+                    `(:output-translations ,@translations :inherit-configuration))))))
+
+(defun run-child-lisp (forms)
+  "Output and exit code of a new SBCL evaluating FORMS (strings) in order."
+  (multiple-value-bind (out err code)
+      (uiop:run-program (append (list (uiop:native-namestring sb-ext:*runtime-pathname*)
+                                      "--core" (uiop:native-namestring sb-ext:*core-pathname*)
+                                      "--noinform" "--non-interactive" "--no-sysinit" "--no-userinit")
+                                (loop for f in forms append (list "--eval" f)))
+                        :output :string :error-output :output :ignore-error-status t)
+    (declare (ignore err))
+    (values out code)))
+
+(defun child-result (output)
+  "The form after the PBC-CHILD-RESULT marker in OUTPUT, or NIL."
+  (let ((at (search "PBC-CHILD-RESULT " output)))
+    (and at (with-standard-io-syntax
+              (let ((*read-eval* nil))
+                (read-from-string output t nil :start (+ at (length "PBC-CHILD-RESULT "))))))))
+
+(deftest module-cache-new-process
+  (with-python-test
+    (let* ((dir (fresh-directory "modcache2"))
+           (numpy (numpy-available-p))
+           (venv (py:runtime-venv (py:current-runtime))))
+      (write-cache-module dir "def third(x):
+    return x + 3
+" "pbc_cache_new")
+      (py:py-call "sys.path.insert" 0 (uiop:native-namestring dir))
+      (py:define-python-module "pbc_cache_new" :package "PBC-CACHE-NEW")
+      (when numpy
+        (let ((live (timed (py:define-python-module "numpy" :package "PBC-NP-CACHE-LIVE" :cache nil)))
+              (miss (timed (py:define-python-module "numpy" :package "PBC-NP-CACHE"))))
+          (format t "~&;; numpy here: wrapping ~,2F s live, ~,2F s live + writing the cache (~D KiB)~%"
+                  live miss (round (with-open-file (in (first (cache-files "PBC-NP-CACHE")))
+                                     (file-length in))
+                                   1024))))
+      (multiple-value-bind (output code)
+          (run-child-lisp
+           (append
+            (child-asdf-forms)
+            (list "(asdf:load-system \"python-backend-cffi\")"
+                  (with-standard-io-syntax
+                    (format nil "(python-backend-cffi:start-python ~S)" (uiop:native-namestring venv)))
+                  (with-standard-io-syntax
+                    (format nil "(python-backend-cffi:py-call \"sys.path.insert\" 0 ~S)"
+                            (uiop:native-namestring dir)))
+                  (format nil "(let ((r (list)))
+  (python-backend-cffi:define-python-module \"pbc_cache_new\" :package \"PBC-CACHE-NEW\")
+  (push (funcall (find-symbol \"THIRD\" \"PBC-CACHE-NEW\") 1) r)
+  (push (copy-list python-backend-cffi::*module-cache-stats*) r)
+  (when ~:[nil~;t~]
+    (flet ((secs (f) (let ((s (get-internal-real-time))) (funcall f)
+                       (/ (- (get-internal-real-time) s) internal-time-units-per-second 1.0))))
+      (push (secs (lambda () (python-backend-cffi:py-exec \"import numpy\"))) r)
+      (push (secs (lambda () (python-backend-cffi:define-python-module \"numpy\" :package \"PBC-NP-LIVE\" :cache nil))) r)
+      (push (secs (lambda () (python-backend-cffi:define-python-module \"numpy\" :package \"PBC-NP-CACHE\"))) r)
+      (push (copy-list python-backend-cffi::*module-cache-stats*) r)))
+  (with-standard-io-syntax (format t \"~~&PBC-CHILD-RESULT ~~S~~%\" (reverse r)))
+  (finish-output))" numpy))))
+        (let ((result (child-result output)))
+          (ok (and (eql code 0) result)
+              (format nil "the new process ran (exit ~A)~@[: ~A~]" code
+                      (and (not (and (eql code 0) result))
+                           (subseq output (max 0 (- (length output) 3000))))))
+          (when result
+            (destructuring-bind (third stats &optional import live cached stats2) result
+              (ok (eql third 4) "the cached wrapper works there")
+              (ok (and (eql (getf stats :hit) 1) (eql (getf stats :miss) 0))
+                  (format nil "a new process uses the cache: ~S" stats))
+              (when stats2
+                (ok (eql (getf stats2 :hit) 2) (format nil "numpy from the cache: ~S" stats2))
+                (format t "~&;; numpy in a new process: import ~,2F s, wrapping ~,2F s live, ~,2F s from the cache~%"
+                        import live cached)))))))))

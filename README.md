@@ -447,7 +447,7 @@ functions are wrapped as in the core.
 (py-json:dumps (vector 1 2) :sort-keys t)       ; → "[1, 2]"
 ```
 
-`(define-python-module module &key package only except prefix reload submodules functions)`
+`(define-python-module module &key package only except prefix reload submodules functions cache)`
 (options literal, not evaluated):
 
 | Option | Does |
@@ -458,6 +458,7 @@ functions are wrapped as in the core.
 | `:submodules` | Names (`("linalg")`), or `t` for every public submodule, one level; each in `PACKAGE.SUB` |
 | `:reload` | `importlib.reload` before introspection |
 | `:functions` | Python names declared up front: symbols and working stubs exist from load time on |
+| `:cache` | `nil`: skip the module cache for this module (default `t`) |
 
 | Python | Lisp |
 | --- | --- |
@@ -489,6 +490,15 @@ trade-off: code compiled before introspection can only name the
 `:functions` symbols (the reader needs them). So list every name you call
 from compiled code in `:functions`, as above; those work before
 introspection and get their exact arglist after it.
+
+Module cache: the compiled wrappers go into a cache fasl under the venv's
+`.asdf-python/python-backend-cffi/modules/`, one per package, options,
+module version and files (mtimes, sizes), Python build, library and SBCL
+version. Later starts load it after a key check; a stale or unreadable file
+means live introspection, silently, and a new file. `*module-cache*`: `t`
+(default), a directory, or `nil` (off). `:reload` never uses it. numpy on
+3.14 and 3.14t (Apple M-series): wrapping ~0.25–0.30 s live, ~0.01 s from
+the cache, ~0.07 s extra the first time (writes ~1.5 MB).
 
 A module that does not import signals `python-module-not-found`. Restarts:
 `install-python-package` (optional requirement; installs into the running
@@ -635,8 +645,8 @@ python-backend-py4cl2 (`python-running-elsewhere`, `restart-python`).
   re-initialise reliably (extension modules keep state).
 - Python code that catches `lisp.LispUnwind` (a bare `except BaseException`)
   drops the Lisp exit.
-- Wrapping a large module costs time at each start: numpy ~0.8 s, 1.9 s on
-  free-threaded builds (#18).
+- Wrapping a large module costs time at its first start in a venv (numpy
+  ~0.3 s); later starts load the module cache (~0.01 s).
 - Windows keeps extension DLLs (numpy's `.pyd`) locked until the process
   exits: a venv can't be deleted from the image that used it.
 
