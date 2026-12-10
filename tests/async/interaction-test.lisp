@@ -17,7 +17,7 @@
   (:method ((s pbi-signal) value)
     (py:with-python-view (mv (pbi-samples s))
       (py:py-call "pbi_fill" mv value)
-      (trivial-garbage:gc :full t)
+      (python-backend-cffi/tests::full-gc)
       (py:py-call "sum" mv))))
 
 (defgeneric pbi-np-mean (signal)
@@ -62,7 +62,10 @@ async def pbi_await_kind(aw):
   (py:py-export-class 'pbi-ticket))
 
 (defun f64-buffer (n value)
-  (stack-buffer:make-buffer n :element-type :f64 :initial-element value))
+  "A :LISP buffer where the host pins views; else :STATIC (shared without pinning)."
+  (if (py:host-capable-p :pinned-views)
+      (stack-buffer:make-buffer n :element-type :f64 :initial-element value)
+      (stack-buffer:make-buffer n :element-type :f64 :initial-element value :kind :static)))
 
 (deftest exported-class-with-pinned-view
   (with-async-test
@@ -76,8 +79,9 @@ async def pbi_await_kind(aw):
         (ok (eql (stack-buffer:buffer-ref samples 7) 2d0) "Lisp sees the writes")
         (ok (eql (py:with-python-view (mv samples) (py:py-call "pbi_through" s mv)) 24d0)
             "a view open in Lisp, a second one of the same vector from the method")
-        (ok (equal (py:py-call "pbi_threaded" s 16 "total") (make-list 16 :initial-element 24d0))
-            "16 calls from 4 Python threads, each pinning the vector")
+        (python-backend-cffi/tests::with-capabilities (:foreign-thread-callbacks)
+          (ok (equal (py:py-call "pbi_threaded" s 16 "total") (make-list 16 :initial-element 24d0))
+              "16 calls from 4 Python threads, each pinning the vector"))
         (let ((copy (py:py-call "pbi_copy" s)))
           (ok (typep copy 'pbi-signal) "constructed in Python, back as the CLOS object")
           (ok (eq (pbi-samples copy) samples) "the buffer slot crossed as the same object")
@@ -85,8 +89,9 @@ async def pbi_await_kind(aw):
         (if (python-backend-cffi/tests::numpy-available-p)
             (progn
               (ok (eql (py:py-method s "np_mean") 3d0) "numpy over the pinned view in a method")
-              (ok (equal (py:py-call "pbi_threaded" s 8 "np_mean") (make-list 8 :initial-element 3d0))
-                  "numpy from 4 Python threads"))
+              (python-backend-cffi/tests::with-capabilities (:foreign-thread-callbacks)
+                (ok (equal (py:py-call "pbi_threaded" s 8 "np_mean") (make-list 8 :initial-element 3d0))
+                    "numpy from 4 Python threads")))
             (skip "numpy not importable")))
       (ok (null escapes) "no view escaped")
       (ok (wait-for (lambda () (eql (py:python-view-pins) 0)) :timeout 5) "nothing pinned afterwards"))))

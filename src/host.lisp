@@ -241,6 +241,33 @@ the module wrappers. → the function. Default: COMPILE.")
   (:method ((host python-host) form)
     (compile nil form)))
 
+;;; Weak tables
+
+(defgeneric host-forget-weak-key (host table)
+  (:documentation "Called after every lookup or store in the weak-key hash
+table TABLE (from %MAKE-SHARED-HASH-TABLE): drop any strong reference the
+table keeps to the key just used, so a key nothing else holds can still be
+collected. CCL: its hash tables cache the last key strongly. Default:
+nothing.")
+  (:method ((host python-host) table)
+    (declare (ignore table))
+    nil))
+
+(defun %weak-gethash (key table &optional default)
+  "GETHASH on a weak-key table, through HOST-FORGET-WEAK-KEY."
+  (multiple-value-prog1 (gethash key table default)
+    (host-forget-weak-key *host* table)))
+
+(defun (setf %weak-gethash) (value key table &optional default)
+  (declare (ignore default))
+  (prog1 (setf (gethash key table) value)
+    (host-forget-weak-key *host* table)))
+
+(defun %weak-remhash (key table)
+  "REMHASH on a weak-key table, through HOST-FORGET-WEAK-KEY."
+  (prog1 (remhash key table)
+    (host-forget-weak-key *host* table)))
+
 ;;; Portable helpers
 
 (defun %make-shared-hash-table (&rest args &key weakness &allow-other-keys)

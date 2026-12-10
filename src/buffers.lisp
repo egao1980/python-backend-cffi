@@ -64,12 +64,12 @@
 
 (defun py-buffer-shape (buffer)
   "Dimensions of a PY-BUFFER view (a list), else (length)."
-  (let ((info (gethash buffer *buffer-info*)))
+  (let ((info (%weak-gethash buffer *buffer-info*)))
     (if info (python-buffer-info-shape info) (list (stack-buffer:buffer-length buffer)))))
 
 (defun py-buffer-strides (buffer)
   "Byte strides of a PY-BUFFER view (a list), else C-order strides."
-  (let ((info (gethash buffer *buffer-info*)))
+  (let ((info (%weak-gethash buffer *buffer-info*)))
     (if info
         (python-buffer-info-strides info)
         (%c-strides (py-buffer-shape buffer)
@@ -77,7 +77,7 @@
 
 (defun py-buffer-format (buffer)
   "The exporter's struct format of a PY-BUFFER view, else the element type's."
-  (let ((info (gethash buffer *buffer-info*)))
+  (let ((info (%weak-gethash buffer *buffer-info*)))
     (if info
         (python-buffer-info-format info)
         (cdr (assoc (stack-buffer:buffer-element-type buffer) *element-formats*)))))
@@ -123,7 +123,7 @@ queued when called on the finalizer thread; nothing once RUNTIME is gone."
                                             :read-only (getf description :read-only)
                                             :release (%buffer-releaser view (current-runtime))
                                             :description "Python buffer")))
-    (setf (gethash buffer *buffer-info*)
+    (setf (%weak-gethash buffer *buffer-info*)
           (%make-python-buffer-info (getf description :format)
                                     (if (= itemsize (getf description :itemsize))
                                         (getf description :shape)
@@ -143,7 +143,7 @@ queued when called on the finalizer thread; nothing once RUNTIME is gone."
            (%check-status (%py-buffer-to-contiguous (stack-buffer:buffer-pointer copy) view bytes
                                                     (char-code #\C))))
       (%release-view-now view))
-    (setf (gethash copy *buffer-info*)
+    (setf (%weak-gethash copy *buffer-info*)
           (%make-python-buffer-info (getf description :format) (getf description :shape)
                                     (%c-strides (getf description :shape)
                                                 (stack-buffer:element-size element-type))))

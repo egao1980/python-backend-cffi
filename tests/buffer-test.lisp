@@ -23,7 +23,7 @@ def pbc_mv_get(mv, i):
   "Collect garbage on both sides until BUFFER's owner count is TARGET. → the count."
   (loop repeat 100
         do (py:py-exec "import gc; gc.collect()")
-           (trivial-garbage:gc :full t)
+           (full-gc)
            (sleep 0.02)
            (py:py-drain-releases)
         until (<= (stack-buffer:buffer-reference-count buffer) target)
@@ -123,7 +123,7 @@ def pbc_mv_get(mv, i):
       (let ((now nil))
         (handler-bind ((stack-buffer:buffer-leaked #'muffle-warning))
           (loop repeat 100
-                do (trivial-garbage:gc :full t)
+                do (full-gc)
                    (sleep 0.02)
                    (py:py-drain-releases)
                    (setf now (refcount-of "pbc_fa"))

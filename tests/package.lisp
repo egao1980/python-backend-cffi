@@ -109,3 +109,11 @@ else an explicit skip naming what is missing."
 (defun same-file-p (a b)
   (equal (uiop:truename* (uiop:parse-native-namestring a))
          (uiop:truename* (uiop:parse-native-namestring b))))
+
+(defun full-gc ()
+  "A full GC. CCL: register a fresh finalizer first. trivial-garbage keeps a
+weak-key table of finalized objects, and CCL's hash tables cache the last key
+they saw: without the nudge that object can outlive 100 full GCs (seen without
+Python too)."
+  #+ccl (trivial-garbage:finalize (list :nudge) (lambda ()))
+  (trivial-garbage:gc :full t))

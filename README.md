@@ -4,7 +4,7 @@ Embedded CPython for Common Lisp, through CFFI only: no C compiler, no
 `python3-config`, no shim. Python runs inside the Lisp image, in the venv
 [asdf-python](https://github.com/egao1980/asdf-python) made. Calls go both
 ways, arrays are shared without a copy, and asyncio meets the stack's
-promises. Runs on SBCL (x86-64, arm64) today; CCL, ECL and ABCL hosts are
+promises. Runs on SBCL and CCL (x86-64, arm64); ECL and ABCL hosts are
 planned (see [Lisp implementations](#lisp-implementations)). Alpha: the API
 may still change.
 
@@ -249,7 +249,7 @@ alive while Python holds a proxy.
 
 Exits are stopped at the callback boundary and finished on the Lisp side, so
 no Lisp unwind crosses C frames (the host's job: SBCL internals in
-`src/hosts/sbcl.lisp`). A host without `:exact-exits` drops the exit: Python
+`src/hosts/sbcl.lisp`, CCL catch frames in `src/hosts/ccl.lisp`). A host without `:exact-exits` drops the exit: Python
 still sees `lisp.LispUnwind`, the Lisp caller gets `lisp-exit-lost`.
 
 The module `lisp` is importable in Python: `lisp.eval("(+ 1 2)")`,
@@ -312,7 +312,7 @@ Lifetimes:
   may release its buffer first: the memory lives until Python is done.
 - `:lisp` buffers live in the moving heap: `py-memoryview` refuses them.
   `with-python-view` shares them:
-  - the vector is pinned by the host (SBCL: `sb-sys:with-pinned-objects`) for the body, so a GC
+  - the vector is pinned by the host (SBCL: `sb-sys:with-pinned-objects`; CCL can't pin, see below) for the body, so a GC
     can't move it;
   - at exit the memoryview is released: Python raises `ValueError` on it, and
     a new export from its `lisp.Buffer` raises `BufferError`;
@@ -322,12 +322,16 @@ Lifetimes:
     vector meanwhile. One thread per such buffer: drop arrays inside the body.
   - writes go both ways, with no locking: don't write the same elements from
     Lisp and Python at once.
+  - a host without `:pinned-views` (CCL) can't pin: `with-python-view` of a
+    `:lisp` buffer signals `python-buffer-movable`; restart `copy-buffer`
+    shares a copy (Python's writes don't reach the vector). Use `:static`
+    buffers there for zero-copy.
 
 | Condition | When | Restart |
 | --- | --- | --- |
 | `python-buffer-not-contiguous` | not C-contiguous (`a.T`, `mv[::2]`) | `copy-buffer`: a C-ordered copy |
 | `python-buffer-format-unsupported` | other formats (`e`, structs) | `use-octets`: the same memory as `:u8` |
-| `python-buffer-movable` | `py-memoryview` of a `:lisp` buffer | `copy-buffer`: export a `:static` copy |
+| `python-buffer-movable` | `py-memoryview` of a `:lisp` buffer; `with-python-view` of one without `:pinned-views` | `copy-buffer`: export a `:static` copy |
 | `python-view-escaped` (warning) | a `with-python-view` scope ends while Python holds exports | |
 | `python-buffer-shape-mismatch` | `:shape` does not hold the elements | |
 
@@ -389,8 +393,8 @@ introspection and get their exact arglist after it.
 
 Module cache: the compiled wrappers go into a cache fasl under the venv's
 `.asdf-python/python-backend-cffi/modules/`, one per package, options,
-module version and files (mtimes, sizes), Python build, library and SBCL
-version. Later starts load it after a key check; a stale or unreadable file
+module version and files (mtimes, sizes), Python build, library, Lisp
+implementation and version. Later starts load it after a key check; a stale or unreadable file
 means live introspection, silently, and a new file. `*module-cache*`: `t`
 (default), a directory, or `nil` (off). `:reload` never uses it, nor does a
 module made at run time (no file, not built in).
@@ -640,7 +644,7 @@ python-backend-py4cl2 (`python-running-elsewhere`, `restart-python`).
 | values (numbers, strings, lists, dicts …) | done | done |
 | other objects | done (`lisp.Object` proxies) | done (`python-object`) |
 | errors | done (`lisp.LispError`, `eq` back) | done (`python-error`) |
-| non-local exits through Python frames | done where the host has `:exact-exits` (SBCL; recheck per SBCL release: #8) | n/a |
+| non-local exits through Python frames | done where the host has `:exact-exits` (SBCL, CCL; recheck per release: #8, `ccl-exits-test`) | n/a |
 | iteration | done (lazy proxies, `py-generator`) | done (`do-python`, `py-iterator`) |
 | context managers | n/a | done (`with-python-context`) |
 | zero-copy arrays | done (`py-memoryview`; `:lisp` buffers in `with-python-view`) | done (`py-buffer`) |

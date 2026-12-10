@@ -11,7 +11,7 @@
   (let ((junk '()))
     (dotimes (i 2000) (push (make-array 64 :element-type 'double-float) junk))
     (setf junk nil))
-  (trivial-garbage:gc :full t))
+  (full-gc))
 
 (defun wait-for-pins (target)
   "Collect on both sides until PYTHON-VIEW-PINS is TARGET. → the count."

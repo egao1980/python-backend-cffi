@@ -142,13 +142,24 @@ sys.modules['pbc_cache_dyn'] = pbc_cache_dyn")
             (format nil "(asdf:initialize-output-translations '~S)"
                     `(:output-translations ,@translations :inherit-configuration))))))
 
+(defun child-lisp-command (forms)
+  "Command line that runs this Lisp (same runtime and image) on FORMS, or NIL."
+  (let ((evals (loop for f in forms append (list "--eval" f))))
+    #+sbcl (append (list (uiop:native-namestring sb-ext:*runtime-pathname*)
+                         "--core" (uiop:native-namestring sb-ext:*core-pathname*)
+                         "--noinform" "--non-interactive" "--no-sysinit" "--no-userinit")
+                   evals)
+    #+ccl (append (list (uiop:native-namestring (ccl::kernel-path))
+                        "--image-name" (uiop:native-namestring ccl::*heap-image-name*)
+                        "--no-init" "--batch" "--quiet")
+                  evals (list "--eval" "(ccl:quit 0)"))
+    #-(or sbcl ccl) (progn evals nil)))
+
 (defun run-child-lisp (forms)
-  "Output and exit code of a new SBCL evaluating FORMS (strings) in order."
+  "Output and exit code of a new process of this Lisp evaluating FORMS
+(strings) in order."
   (multiple-value-bind (out err code)
-      (uiop:run-program (append (list (uiop:native-namestring sb-ext:*runtime-pathname*)
-                                      "--core" (uiop:native-namestring sb-ext:*core-pathname*)
-                                      "--noinform" "--non-interactive" "--no-sysinit" "--no-userinit")
-                                (loop for f in forms append (list "--eval" f)))
+      (uiop:run-program (child-lisp-command forms)
                         :output :string :error-output :output :ignore-error-status t)
     (declare (ignore err))
     (values out code)))
@@ -161,6 +172,8 @@ sys.modules['pbc_cache_dyn'] = pbc_cache_dyn")
                 (read-from-string output t nil :start (+ at (length "PBC-CHILD-RESULT "))))))))
 
 (deftest module-cache-new-process
+  (if (null (child-lisp-command (list)))
+      (skip (format nil "no child-process command line for ~A yet" (lisp-implementation-type)))
   (with-python-test
     (let* ((dir (fresh-directory "modcache2"))
            (numpy (numpy-available-p))
@@ -213,4 +226,4 @@ sys.modules['pbc_cache_dyn'] = pbc_cache_dyn")
               (when stats2
                 (ok (eql (getf stats2 :hit) 2) (format nil "numpy from the cache: ~S" stats2))
                 (format t "~&;; numpy in a new process: import ~,2F s, wrapping ~,2F s live, ~,2F s from the cache~%"
-                        import live cached)))))))))
+                        import live cached))))))))))
