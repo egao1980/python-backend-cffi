@@ -1,5 +1,5 @@
 (defsystem "python-backend-cffi"
-  :version "0.0.1"
+  :version "0.1.0"
   :description "Embedded CPython for Common Lisp through CFFI, in the venv asdf-python made: 3.13, 3.14, 3.15 and free-threaded builds, no C compiler"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -35,7 +35,9 @@
                (:file "modules")
                (:file "classes")
                (:file "component"))
-  :in-order-to ((test-op (test-op "python-backend-cffi/tests"))))
+  :in-order-to ((test-op (test-op "python-backend-cffi/tests")))
+  :properties
+  (:cl-repo (:provides ("python-backend-cffi" "python-backend-cffi/async"))))
 
 (defsystem "python-backend-cffi/async"
   :description "asyncio <-> stack promises (event-protocol) for python-backend-cffi"
@@ -79,6 +81,7 @@
                (:file "buffer-test")
                (:file "module-test")
                (:file "class-test")
+               (:file "readme-test")
                (:file "threads-test")
                (:module "async"
                 :serial t
@@ -89,6 +92,7 @@
                              (:file "iteration-test")
                              (:file "stack-test")
                              (:file "module-test")
+                             (:file "readme-test")
                              (:file "echo-test")))
                (:file "final-test"))
   :perform (test-op (o c)

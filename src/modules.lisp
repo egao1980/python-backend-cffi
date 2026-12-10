@@ -181,7 +181,7 @@ GET-LOGGER. Leading and trailing underscores stay."
 
 (defun %import-module (binding &key reload)
   "BINDING's module. Missing: PYTHON-MODULE-NOT-FOUND, restarts
-INSTALL-PYTHON-PACKAGE (venv known) and RETRY."
+INSTALL-PYTHON-PACKAGE (venv known) and ASDF:RETRY."
   (let ((name (%binding-module binding)))
     (loop
       (restart-case
@@ -208,7 +208,7 @@ INSTALL-PYTHON-PACKAGE (venv known) and RETRY."
             (ap:install-requirements (list (or spec (%top-level-name name)))
                                      :venv (runtime-venv runtime))
             (py-call "importlib.invalidate_caches")))
-        (retry ()
+        (asdf:retry ()
           :report (lambda (s) (format s "Import ~A again." name))
           nil)))))
 
