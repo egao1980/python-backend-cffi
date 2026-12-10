@@ -574,7 +574,7 @@ python-backend-py4cl2 (`python-running-elsewhere`, `restart-python`).
 | modules as packages | n/a | done; async-aware wrappers not yet (#16) |
 | subclass a Python class | n/a | done (`define-python-class`) |
 | CLOS classes as Python types | done, opt in (`py-export-class`) | n/a |
-| free-threaded builds | done on Linux and macOS; Windows not in CI (#3) | done |
+| free-threaded builds | done on Linux, macOS and Windows | done |
 
 ## Limits
 
@@ -602,7 +602,9 @@ Python starts once per process, so run once per version. One test system,
 final `stop-python` test. `PYTHON_BACKEND_CFFI_NUMPY=1` installs numpy for
 the numpy tests; without it they are skipped. The tests need uv: they build
 two wheels offline and make fresh venvs. CI runs three OSes on 3.14, plus
-Linux × 3.13, 3.14, 3.15, 3.14t, 3.15t.
+Linux × 3.13, 3.14, 3.15, 3.14t, 3.15t, Windows × 3.14t, and Linux on the
+newest SBCL release (`unwind-test` checks the SBCL internals behind
+non-local exits; its failures name the SBCL version).
 
 ## OCI
 

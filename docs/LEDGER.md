@@ -610,3 +610,13 @@ cl-repository#398.
 - New C symbols (lazy, stable ABI): `PyObject_GenericSetAttr`,
   `PyType_IsSubtype`, `PyWeakref_NewRef`. No version-specific code.
 - Tests: tests/clos-type-test.lisp (README example included).
+
+## Lane CACHE+CI: #3, #8, #18 (2026-12-10)
+
+- #3: CI leg `windows-free-threaded` (3.14t, `python314t.dll`): green first run, no library change.
+- #8: `tests/unwind-test.lisp` runs throw / return-from (1, 2, 3, 40 values) / go / restart
+  through a fake callback boundary, no Python. Each check names the SBCL version; a lost capture
+  fails with a hint to recheck `assem-rtns.lisp`, `%continue-unwind`, `%unwind`.
+- #8: CI leg `newest-sbcl`: the newest `roswell/sbcl_bin` release, looked up per run (2.6.11
+  today), installed on the VM (`ci-image: ""`: ci-base carries the pinned 2.6.7). Green on
+  2.6.11 x86-64; local 2.6.11 arm64 green too.
