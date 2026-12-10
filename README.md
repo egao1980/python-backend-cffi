@@ -736,6 +736,9 @@ load. The null host (`python-host` itself) runs every default.
     their lambda lists; they run a little slower than C-compiled code;
   - `ecl-exits-test` checks the ECL internals behind exits (frame stack,
     `ecl_unwind`); recheck it on each ECL release.
+  - call `stop-python` before `ext:quit` once async code has run: `ext:quit`
+    kills threads that wait on a condition variable, and ECL then fails to
+    unwind them (the async pool's idle threads; #44).
 - One interpreter per image. `stop-python` is final: CPython does not
   re-initialise reliably (extension modules keep state).
 - Python code that catches `lisp.LispUnwind` (a bare `except BaseException`)
