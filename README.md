@@ -274,11 +274,22 @@ Both ways go through [buffer-protocol](https://github.com/egao1980/buffer-protoc
   (py:py-call "numpy.asarray" (py:py-memoryview b :shape '(2 3))))   ; float64 (2, 3), same memory
 ```
 
+A `:lisp` buffer lives in the moving heap. Share it for a scope:
+
+```lisp
+(let ((b (stack-buffer:make-buffer 3 :element-type :f64 :initial-element 1d0)))
+  (py:with-python-view (mv b)                   ; the vector is pinned here
+    (setf (py:py-item mv 0) 5d0)                ; Python writes the Lisp vector
+    (py:py-method mv "tolist")))                ; → (5.0d0 1.0d0 1.0d0)
+```
+
 | Function | Does |
 | --- | --- |
 | `(py-buffer o &key writable)` | A `:foreign` stack buffer over `o`'s memory (`PyObject_GetBuffer`) |
 | `(py-buffer-shape b)`, `(py-buffer-strides b)`, `(py-buffer-format b)` | Dimensions, byte strides, struct format |
 | `(py-memoryview b &key shape)` | A `memoryview` over a `:static` / `:foreign` stack buffer, C order |
+| `(with-python-view (mv b &key shape) body…)` | A `memoryview` for the body only, any kind (`:lisp` pinned); `call-with-python-view` |
+| `(python-view-pins)` | `:lisp` vectors still pinned after their scope (see below) |
 
 | Format | Element type |
 | --- | --- |
@@ -295,16 +306,28 @@ Lifetimes:
 - `py-memoryview`: a `lisp.Buffer` exporter holds its own slice of the stack
   buffer, kept alive by every memoryview or numpy array made from it. So Lisp
   may release its buffer first: the memory lives until Python is done.
-- `:lisp` buffers live in the moving heap: `py-memoryview` refuses them (#11).
+- `:lisp` buffers live in the moving heap: `py-memoryview` refuses them.
+  `with-python-view` shares them:
+  - the vector is pinned (`sb-sys:with-pinned-objects`) for the body, so a GC
+    can't move it;
+  - at exit the memoryview is released: Python raises `ValueError` on it, and
+    a new export from its `lisp.Buffer` raises `BufferError`;
+  - an export still alive at exit (a numpy array or a slice made in the body)
+    can't be revoked. A pin thread keeps the vector pinned until Python drops
+    it, with the warning `python-view-escaped`. Python may still write the
+    vector meanwhile. One thread per such buffer: drop arrays inside the body.
+  - writes go both ways, with no locking: don't write the same elements from
+    Lisp and Python at once.
 
 | Condition | When | Restart |
 | --- | --- | --- |
 | `python-buffer-not-contiguous` | not C-contiguous (`a.T`, `mv[::2]`) | `copy-buffer`: a C-ordered copy |
 | `python-buffer-format-unsupported` | other formats (`e`, structs) | `use-octets`: the same memory as `:u8` |
 | `python-buffer-movable` | `py-memoryview` of a `:lisp` buffer | `copy-buffer`: export a `:static` copy |
+| `python-view-escaped` (warning) | a `with-python-view` scope ends while Python holds exports | |
 | `python-buffer-shape-mismatch` | `:shape` does not hold the elements | |
 
-All four are `python-buffer-error`.
+The four errors are `python-buffer-error`.
 
 ## Async
 
@@ -596,7 +619,7 @@ python-backend-py4cl2 (`python-running-elsewhere`, `restart-python`).
 | non-local exits through Python frames | done (SBCL x86-64 / arm64; recheck per SBCL release: #8) | n/a |
 | iteration | done (lazy proxies, `py-generator`) | done (`do-python`, `py-iterator`) |
 | context managers | n/a | done (`with-python-context`) |
-| zero-copy arrays | done for `:static` / `:foreign`; pinned `:lisp` buffers not yet (#11) | done (`py-buffer`) |
+| zero-copy arrays | done (`py-memoryview`; `:lisp` buffers in `with-python-view`) | done (`py-buffer`) |
 | async | done (`py-async-function`, `lisp.Promise`); nesting grows the pool | done (`py-await`, `py-promise`) |
 | async iteration, async with | done | done |
 | modules as packages | n/a | done; async-aware wrappers in `define-python-async-module` |

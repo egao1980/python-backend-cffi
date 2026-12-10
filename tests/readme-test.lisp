@@ -103,6 +103,15 @@
             (setf (stack-buffer:buffer-ref b 5) 7d0)
             (ok (eql (py:py-call "float" (py:py-item arr (vector 1 2))) 7d0) "same memory"))))))
 
+(deftest readme-pinned-view
+  (with-python-test
+    (let ((b (stack-buffer:make-buffer 3 :element-type :f64 :initial-element 1d0)))
+      (ok (equal (py:with-python-view (mv b)
+                   (setf (py:py-item mv 0) 5d0)
+                   (py:py-method mv "tolist"))
+                 '(5d0 1d0 1d0)))
+      (ok (eql (stack-buffer:buffer-ref b 0) 5d0) "the Lisp vector holds the write"))))
+
 (deftest readme-modules
   (with-python-test
     (ok (eql (py-math:sqrt 16) 4d0))

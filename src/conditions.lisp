@@ -132,8 +132,17 @@ Restart: COPY-BUFFER (a C-ordered Lisp-owned copy instead of a view).")
   (:documentation "PY-MEMORYVIEW on a :LISP stack buffer: the GC may move it, so
 Python never gets its address. Restart: COPY-BUFFER (export a :STATIC copy).")
   (:report (lambda (c s)
-             (format s "~A lives in the Lisp heap and may move; Python can only share :static or :foreign buffers. Restart: COPY-BUFFER."
+             (format s "~A lives in the Lisp heap and may move: share it inside WITH-PYTHON-VIEW, or use a :static / :foreign buffer. Restart: COPY-BUFFER."
                      (python-buffer-movable-buffer c)))))
+
+(define-condition python-view-escaped (warning)
+  ((buffer :initarg :buffer :reader python-view-escaped-buffer)
+   (views :initarg :views :reader python-view-escaped-views))
+  (:documentation "A WITH-PYTHON-VIEW scope over a :LISP buffer ended while Python
+still held exports (a numpy array): the vector stays pinned until they go.")
+  (:report (lambda (c s)
+             (format s "Python still holds ~D export~:P of ~A after WITH-PYTHON-VIEW; it stays pinned until Python drops them."
+                     (python-view-escaped-views c) (python-view-escaped-buffer c)))))
 
 (define-condition python-buffer-shape-mismatch (python-buffer-error)
   ((shape :initarg :shape :reader python-buffer-shape-mismatch-shape)
