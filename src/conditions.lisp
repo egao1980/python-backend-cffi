@@ -105,3 +105,10 @@ unreliable, see STOP-PYTHON).")
   (:documentation "A Python exception raised by a call from Lisp.")
   (:report (lambda (c s)
              (format s "Python ~A: ~A" (python-error-type-name c) (python-error-message c)))))
+
+(define-condition lisp-exit-lost (python-backend-error control-error)
+  ((exit :initarg :exit :reader lisp-exit-lost-exit))
+  (:documentation "A Lisp non-local exit that crossed Python cannot be resumed: its
+target is gone (Python kept the LispUnwind exception and raised it later, or on
+another thread), or it was resumed already.")
+  (:report "A Lisp non-local exit passed through Python but its target no longer exists."))

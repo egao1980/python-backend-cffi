@@ -45,18 +45,43 @@
              (%py-decref function)))
       (%py-decref module))))
 
+(defun %exception-payload (exception class attribute)
+  "EXCEPTION.ATTRIBUTE as a Lisp value when EXCEPTION is a CLASS instance, else :NONE."
+  (if (and class (= 1 (%py-err-given-exception-matches exception class)))
+      (let ((value (%py-object-get-attr-string exception attribute)))
+        (if (cffi:null-pointer-p value)
+            (progn (%py-err-clear) nil)
+            (%consume value t)))
+      :none))
+
+(defun %lisp-payload (exception)
+  "For lisp.LispError: its condition; lisp.LispUnwind: its PENDING-EXIT (or a
+LISP-EXIT-LOST when none). Else NIL."
+  (let ((condition (%exception-payload exception *lisp-error-class* "condition")))
+    (if (typep condition 'condition)
+        condition
+        (let ((exit (%exception-payload exception *lisp-unwind-class* "exit")))
+          (cond ((pending-exit-p exit) exit)
+                ((eq exit :none) nil)
+                (t (make-condition 'lisp-exit-lost :exit exit)))))))
+
 (defun %fetch-python-error ()
-  "The raised exception as a PYTHON-ERROR; the indicator is cleared."
+  "The raised exception as a PYTHON-ERROR (or, for a Lisp callback's error or
+exit, the original condition / PENDING-EXIT); the indicator is cleared."
   (let ((exception (%py-err-get-raised-exception)))
     (if (cffi:null-pointer-p exception)
         (make-condition 'python-error :type-name "SystemError"
                                       :message "a call failed without setting an exception")
-        (make-condition 'python-error
+        (or (let ((payload (catch '%python-failure (%lisp-payload exception))))
+              (when (or (typep payload 'condition) (pending-exit-p payload))
+                (%py-decref exception)
+                payload))
+            (make-condition 'python-error
                         :type-name (%safe-string (lambda () (%type-name exception)) "?")
                         :message (%safe-string (lambda () (%string-result (%py-object-str exception)))
                                                "<unprintable>")
                         :traceback (%safe-string (lambda () (%format-traceback exception)) nil)
-                        :exception (wrap-pointer exception)))))
+                        :exception (wrap-pointer exception))))))
 
 (defun %raise-python-error ()
   "Leave the current WITH-PYTHON with the raised exception."

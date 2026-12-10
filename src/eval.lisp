@@ -36,6 +36,8 @@
     (let ((runtime (detect-runtime info library dir)))
       (with-float-traps-masked
         (initialize-interpreter runtime)
+        ;; The initialising thread too (Linux: SBCL's main thread stack).
+        (%report-native-stack runtime)
         ;; GIL held here.
         (setf *main-dict* (%module-dict-unchecked "__main__")
               *builtins-dict* (%module-dict-unchecked "builtins"))
@@ -48,6 +50,7 @@
           (error 'python-init-failed
                  :message (format nil "sys.prefix is ~A, not the venv ~A"
                                   prefix (uiop:native-namestring dir)))))
+      (%install-lisp-module)
       runtime)))
 
 (defun %module-dict-unchecked (name)
@@ -102,6 +105,7 @@ before are stale."
             (when dict (%py-decref dict)))
           (setf *main-dict* nil *builtins-dict* nil)
           (finalize-interpreter runtime))
+        (%forget-lisp-module)
         (setf (runtime-state runtime) :finalized)
         (bt2:with-lock-held (*release-lock*)
           (setf *release-queue* '()))

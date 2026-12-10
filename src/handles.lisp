@@ -1,6 +1,80 @@
 (in-package #:python-backend-cffi)
 
-;;; P2: the handle table. Lisp objects behind Python capsules and proxies get
-;;; integer handles here; tp_dealloc releases them. Guarded by a lock from the
-;;; start: free-threaded builds call in from several threads at once.
-;;; Empty in P1.
+;;; The handle table: Lisp objects held by Python proxies (lisp.Object). One
+;;; integer handle per object while any proxy holds it (so proxies of one object
+;;; compare and hash equal), counted; tp_dealloc releases. Locked: free-threaded
+;;; builds call in from several threads at once.
+
+(defvar *handle-lock* (bt2:make-lock :name "python handle table"))
+(defvar *handles* (make-hash-table) "handle → (object . count).")
+(defvar *handle-ids* (make-hash-table :test 'eq) "object → handle.")
+(defvar *next-handle* 0)
+
+(defun %acquire-handle (object)
+  "A handle for OBJECT, its count raised by one."
+  (bt2:with-lock-held (*handle-lock*)
+    (let ((id (gethash object *handle-ids*)))
+      (if id
+          (incf (cdr (gethash id *handles*)))
+          (progn
+            (setf id (incf *next-handle*)
+                  (gethash object *handle-ids*) id
+                  (gethash id *handles*) (cons object 1))))
+      id)))
+
+(defun %release-handle (id)
+  "Drop one count of handle ID; the entry goes at zero."
+  (bt2:with-lock-held (*handle-lock*)
+    (let ((entry (gethash id *handles*)))
+      (when (and entry (zerop (decf (cdr entry))))
+        (remhash id *handles*)
+        (remhash (car entry) *handle-ids*)))))
+
+(defun %handle-object (id)
+  "→ the object of handle ID, found-p."
+  (bt2:with-lock-held (*handle-lock*)
+    (let ((entry (gethash id *handles*)))
+      (if entry (values (car entry) t) (values nil nil)))))
+
+(defun handle-count ()
+  "Lisp objects currently held by Python proxies."
+  (bt2:with-lock-held (*handle-lock*)
+    (hash-table-count *handles*)))
+
+;;; Proxy types and exception classes, made at start (lisp-module.lisp).
+(defvar *proxy-type* nil "lisp.Object type object.")
+(defvar *function-proxy-type* nil "lisp.Function (callable lisp.Object).")
+(defvar *lisp-error-class* nil "lisp.LispError.")
+(defvar *lisp-unwind-class* nil "lisp.LispUnwind.")
+
+(defun %proxy-type-p (type)
+  (and *proxy-type*
+       (or (cffi:pointer-eq type *proxy-type*)
+           (cffi:pointer-eq type *function-proxy-type*))))
+
+(defun %proxy-pointer-p (pointer)
+  "True when POINTER is a lisp.Object. Under the GIL."
+  (let ((type (%py-object-type pointer)))
+    (%py-decref type)
+    (%proxy-type-p type)))
+
+(defun %proxy-handle-cell (pointer)
+  (%py-object-get-type-data pointer *proxy-type*))
+
+(defun %proxy-handle (pointer)
+  (cffi:mem-ref (%proxy-handle-cell pointer) :int64))
+
+(defun %proxy-object (pointer)
+  "The Lisp object behind the proxy POINTER."
+  (multiple-value-bind (object found) (%handle-object (%proxy-handle pointer))
+    (unless found
+      (error "Stale Lisp proxy (handle ~D)." (%proxy-handle pointer)))
+    object))
+
+(defun %new-proxy (object &optional (type *proxy-type*))
+  "New reference to a fresh proxy of OBJECT. Under the GIL."
+  (unless type
+    (error 'python-not-running))
+  (let ((pointer (%check-new (%py-type-generic-alloc type 0))))
+    (setf (cffi:mem-ref (%proxy-handle-cell pointer) :int64) (%acquire-handle object))
+    pointer))

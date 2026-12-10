@@ -39,6 +39,9 @@
    #:py-call
    #:py-attr
    #:py-method
+   ;; Python calls Lisp
+   #:py-function
+   #:py-proxy
    ;; objects + conversions
    #:python-object
    #:python-object-pointer
@@ -74,6 +77,8 @@
    #:odd-keyword-arguments
    #:lisp-value-not-convertible
    #:lisp-value-not-convertible-value
+   #:lisp-exit-lost
+   #:lisp-exit-lost-exit
    #:python-error
    #:python-error-type-name
    #:python-error-message

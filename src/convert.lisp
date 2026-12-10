@@ -9,13 +9,16 @@
 ;;;   bytes <-> (vector (unsigned-byte 8))
 ;;;   list <-> list                  tuple <-> vector
 ;;;   dict <-> EQUAL hash table      ratio -> fractions.Fraction
+;;;   function -> callable (callbacks.lisp), back to the same function
+;;;   anything else <-> lisp.Object proxy, back to the EQ object
 
 (defvar *convert* t
   "NIL: calls return PYTHON-OBJECT wrappers, not Lisp values.")
 
 (defgeneric lisp-to-python (value)
   (:documentation "A new reference to VALUE as a Python object. Under the GIL.
-P2 adds proxies for other Lisp objects."))
+Values without a Python counterpart become lisp.Object proxies; functions
+become callables."))
 
 (defun %borrowed-constant (id)
   (let ((pointer (%py-get-constant-borrowed id)))
@@ -23,7 +26,7 @@ P2 adds proxies for other Lisp objects."))
     pointer))
 
 (defmethod lisp-to-python ((value t))
-  (error 'lisp-value-not-convertible :value value))
+  (%new-proxy value))
 
 (defmethod lisp-to-python ((value null))
   (%borrowed-constant +py-constant-none+))
@@ -185,6 +188,11 @@ new PYTHON-OBJECT. Under the GIL."
           ((cffi:pointer-eq type (%py-list-type)) (%list-to-lisp pointer))
           ((cffi:pointer-eq type (%py-tuple-type)) (%tuple-to-lisp pointer))
           ((cffi:pointer-eq type (%py-dict-type)) (%dict-to-lisp pointer))
+          ((%proxy-type-p type) (%proxy-object pointer))
+          ((and (cffi:pointer-eq type (%py-cfunction-type))
+                (let ((self (%py-cfunction-get-self pointer)))
+                  (and (not (cffi:null-pointer-p self)) (%proxy-pointer-p self))))
+           (%proxy-object (%py-cfunction-get-self pointer)))
           (t (%py-incref pointer)
              (wrap-pointer pointer)))))
 
