@@ -549,7 +549,7 @@ python-backend-py4cl2 (`python-running-elsewhere`, `restart-python`).
 
 ```sh
 cl-repo test                                     # uv's default Python (3.13+)
-PYTHON_BACKEND_CFFI_PYTHON=3.14t UV_PYTHON_PREFERENCE=only-managed PYTHON_BACKEND_CFFI_NUMPY=1 cl-repo test
+PYTHON_BACKEND_CFFI_PYTHON=3.14t PYTHON_BACKEND_CFFI_NUMPY=1 cl-repo test
 ```
 
 Python starts once per process, so run once per version. One test system,

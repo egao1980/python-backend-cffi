@@ -570,12 +570,12 @@ cl-workspace `repos.manifest`: egao1980/cl-workspace#203 (merged).
 Deviations from the plan:
 
 - Released as 0.1.1 (0.1.0 is published too; its README `.asd` example is wrong).
-- `asdf:retry` here; asdf-python still uses its own internal `retry` symbol (asdf-python#10).
+- `asdf:retry` here; asdf-python uses `asdf:retry` too since 0.4.2 (asdf-python#10, closed).
 
 Open: #3 (free-threaded Windows CI), #8 (SBCL internals recheck), #11 (pinned `:lisp`
 buffers), #14 (async nesting bounded by the pool), #16 (async-aware module wrappers),
 #17 (new: CLOS classes as Python types), #18 (new: cache module introspection);
-asdf-python#10 (new); cl-repository#398.
+cl-repository#398.
 
 ## What D1 (docs) needs
 
