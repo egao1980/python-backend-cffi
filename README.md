@@ -104,14 +104,14 @@ re-initialise reliably (extension modules keep state), so treat
 ## Tests
 
 ```sh
-cl-repo test                                     # uv's default Python
+cl-repo test                                     # uv's default Python (3.13+)
 PYTHON_BACKEND_CFFI_PYTHON=3.14t UV_PYTHON_PREFERENCE=only-managed cl-repo test
 ```
 
 The suite starts Python once per process, so run it once per version. It
 needs uv: it builds a wheel offline and installs it into a fresh venv through
-a fixture system. CI runs three OSes plus Linux × 3.13, 3.14, 3.15, 3.14t,
-3.15t.
+a fixture system. CI runs three OSes on 3.14 plus Linux × 3.13, 3.14, 3.15,
+3.14t, 3.15t, all uv-managed.
 
 ## License
 
