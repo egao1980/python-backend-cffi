@@ -753,7 +753,9 @@ load. The null host (`python-host` itself) runs every default.
     infinity);
   - finalizers run on ABCL's finalizer thread (`host-finalizer-thread-p`);
   - a stack overflow inside a callback reaches the caller as a
-    `storage-condition`; the host repairs ABCL's frame stack after it;
+    `storage-condition`; the host repairs ABCL's frame stack after it.
+    Outside callbacks a stack overflow can still damage that stack and a
+    later backtrace fails (an ABCL bug, #49);
   - `abcl-exits-test` checks the ABCL and JNA internals the host uses
     (LispThread fields, control transfers, `Native.detach`); recheck it on
     each ABCL or JNA release.
@@ -788,15 +790,19 @@ x86-64 × 3.14, 3.14t and on a self-hosted Mac (arm64) × 3.14; on CCL,
 `ros -L ccl-bin/1.14 +Q -- <client>/roswell/cl-repo.ros test`. ECL 26.5.5
 runs on Linux x86-64 × 3.14, 3.14t and on the self-hosted Mac × 3.14
 (`ecl-exits-test` guards its exit internals); locally run `cl-repo ecl`, then `(asdf:test-system
-"python-backend-cffi/tests")`. Tests that need a host
+"python-backend-cffi/tests")`. ABCL 1.9.3 runs on Linux x86-64 × 3.14,
+3.14t (`abcl-exits-test` guards the ABCL and JNA internals); locally run
+`cl-repo abcl` with JNA on the classpath and `--enable-native-access=ALL-UNNAMED`,
+and `-Xss8m` for Python 3.13. Tests that need a host
 capability skip with a message naming it; `host-test` checks the core has no
 `sb-` symbols and runs a null host (defaults only) next to the real one.
 
 ## OCI
 
-`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.5.0` (provides
+`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.6.0` (provides
 `python-backend-cffi`, `python-backend-cffi/core`, `python-backend-cffi/sbcl`,
-`python-backend-cffi/ccl`, `python-backend-cffi/ecl`, `python-backend-cffi/no-host` and
+`python-backend-cffi/ccl`, `python-backend-cffi/ecl`, `python-backend-cffi/abcl`,
+`python-backend-cffi/no-host` and
 `python-backend-cffi/async`).
 
 ## License

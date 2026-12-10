@@ -1198,3 +1198,96 @@ Release 0.5.0:
   `stop-python` before `ext:quit` it ends with "Attempted to give up lock … not owned"
   from the async pool's idle threads: an ECL bug (pure-ECL repro on #44); README Limits
   says to stop Python first.
+
+## R1: the ABCL host, 0.6.0 (2026-12-10)
+
+ABCL 1.9.3 (Roswell `abcl-bin`), JDK 27 locally, JNA 5.14.0, CFFI over JNA (cffi-abcl).
+`src/hosts/abcl.lisp`, system `python-backend-cffi/abcl`. No Java source, no build step: two
+helper classes are written with ABCL's own class-file writer while the host loads.
+
+Per operation:
+
+| Operation | ABCL host |
+| --- | --- |
+| exits | emitted `Call.execute(fn, box)` catches `ControlTransfer` (Throw, Return, Go) after the cleanups between, keeps it plus a copy of the thread's `_values`, undoes the specials bound inside; `Rethrow` sets the values and throws the same object. Live: same LispThread and, for a Throw, its tag still in `LispThread.catchTags` |
+| JVM errors | `Call` also catches `VirtualMachineError` and any other Java throwable: `jvm-error-in-callback` (a `storage-condition`) or `java-error-in-callback`. Before that it sets back the thread's frame stack (`stack`, `stackPtr`, `topStackSegment`), `envStack` size and `catchTags` saved on entry |
+| Python threads | every callback that runs behind the boundary gets JNA `CallbackThreadInitializer(daemon, detach=false, "Python thread", group)`: one Java thread per Python thread. The core's sentinel calls back at thread end: `Native.detach(true)`. Other callbacks (tp_dealloc) keep JNA's default (attach, detach after) |
+| thread table | ABCL never drops `LispThread.map` entries of threads it did not start: dead ones are swept at each new Python thread's first callback |
+| host threads | bt2 (Java threads) |
+| stack bounds | pthread stack (darwin `pthread_get_stackaddr_np`, Linux `pthread_getattr_np`) minus HotSpot's red, yellow, reserved and shadow zones (MXBean; 384 KiB on macOS arm64), on any thread |
+| Python 3.13 | no stack API: needs 8 MiB Java thread stacks (`-Xss8m`); else `host-cannot-run-python` (restart `continue`) at start |
+| finalizers | ABCL's "ABCL finalizer" thread; `host-finalizer-thread-p` is that thread |
+| float traps | nothing: C code runs with the JVM's FPU state (never traps); ABCL's own checks (overflow, underflow, one global switch) stay on Lisp code |
+| buffers | copies: no pinned views, no stable Lisp buffers; `:static` / `:foreign` share without a copy (buffer-protocol 0.3.1) |
+| function names | `function-lambda-expression` (default) |
+| `host-compile` | `compile`, style warnings muffled |
+| module cache | `compile-file` to `.abcl` |
+| wrappers | `host-define-function` sets the lambda list (`sys::%set-arglist`): `compile` keeps none |
+| slots | new `host-class-slot-names`: structure classes give defstruct slot descriptions |
+
+Capabilities: `:exact-exits`, `:foreign-thread-callbacks`.
+
+- `:exact-exits`: `abcl-exits-test` (kinds × 0/1/2/3/40 values, nested, 300 in a row,
+  specials, dead targets, other threads, JVM errors, a raw Java exception, frame stack whole
+  after a stack overflow; through Python too). Failures name the ABCL, JNA and Java versions.
+- `:foreign-thread-callbacks`: `first-callbacks-from-many-threads-at-once` (10 bursts of 32 new
+  threads) ran 3 times in each of 3 processes on 3.14t and 3.15t: 18/18 green; plus
+  `abcl-foreign-threads-released` (JNA detaches ended Python threads, the thread table does
+  not grow) and the shared thread tests on all Pythons.
+- not claimed: `:pinned-views`, `:stable-lisp-buffers` (Java arrays move, no address).
+
+Core changes (all hosts):
+
+- `host-check-python` (+ condition `host-cannot-run-python`), called before libpython loads.
+- `host-class-slot-names`; structure slots count as bound in proxies (ABCL's `slot-boundp`
+  fails on structures).
+- `*boundary-callbacks*`: callbacks defined by `define-python-callback`.
+- deps: buffer-protocol 0.3.1, atomic-protocol 0.1.1; trivial-features 1.0.1 (import).
+
+Tests:
+
+- `abcl-exits-test`; `abcl-host-capabilities` (stack bounds on a new thread, zones,
+  finalizer thread, 3.13 gate), `abcl-foreign-threads-released`, `abcl-deep-recursion` (deep
+  Python, deep C, Python → Lisp → Python, on this thread, a host thread and a Python thread).
+- `test-part`: splits three big deftests (ABCL's compiler cannot branch past ±32 KiB in one
+  method). Same checks.
+- portable helpers: `module-test` arglist (`ext:arglist`), `child-lisp-command` (java +
+  the JVM's own arguments + classpath), `full-gc` waits for a finalizer.
+
+Results (local, macOS arm64, one JVM at a time):
+
+| Python | checks | result |
+| --- | --- | --- |
+| 3.14 | 1071 | all passed |
+| 3.14t | 1071 | all passed |
+| 3.15 | 1071 | all passed |
+| 3.15t | 1071 | all passed |
+| 3.13 (`-Xss8m`) | 1062 | all passed (deep recursion skipped: no stack API) |
+| 3.13 (default stacks) | n/a | `start-python` signals `host-cannot-run-python` naming `-Xss8m` |
+
+Skips on ABCL: other hosts' tests, `:pinned-views`, `:stable-lisp-buffers`, float traps.
+
+Bugs met (worked around; notes and repros in the report and #49):
+
+- trivial-features 1.0 pushes `:32-bit` on ABCL: CFFI's `:size` is 4 bytes on a 64-bit JVM,
+  `Py_buffer` slots shift, the JVM crashes. Fixed upstream (b4f8dbd); imported as 1.0.1
+  (cl-stack-systems#130). The host refuses to load with the old one.
+- cffi-abcl `with-pointer-to-vector-data` copies `(unsigned-byte 16/32)` back through a
+  signed view: type error past the signed range. buffer-protocol 0.3.1 copies itself.
+- ABCL: a StackOverflowError inside a finally block of `LispThread.execute` skips a frame
+  pop; the next push or backtrace fails (`ClassCastException ... LispThread$StackMarker`).
+- ABCL: `slot-boundp` on a structure instance signals a type error.
+- ABCL's compiler: a branch past ±32767 bytes asserts (`jvm::offset`).
+- JNA: a callback after `Native.detach(true)` attaches the thread again, for good when the
+  callback has a detach=false initializer (hence the default for tp_dealloc).
+
+## What R4 (async on new hosts) needs to know
+
+- The async suite runs on ABCL with event-backend-libuv 0.2.8 (CFFI over JNA): green on all
+  Pythons above. No event backend change needed.
+- Loop threads are bt2 threads; py-promise delivery runs on them; callbacks from asyncio's
+  threads attach through JNA like any Python thread.
+- Stack overflows in Lisp code on the loop thread come back as `storage-condition`; the
+  boundary repairs ABCL's frame stack only for callbacks.
+- `gather-on-a-libuv-loop` timed out once in CCL and ECL legs at the same time (#48): watch it
+  on ABCL too.
