@@ -1,0 +1,3 @@
+;;; Loading #P"/private/tmp/claude-501/s/098316215317/scratchpad/spike-ecl/build/repro.fas"
+main: EXT:STACK-OVERFLOW
+c-stack limit 8372224 on the thread

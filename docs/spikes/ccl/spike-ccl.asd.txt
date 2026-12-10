@@ -1,0 +1,8 @@
+(defsystem "spike-ccl"
+  :version "0.0.1"
+  :description "S2 spike: embedded CPython on CCL (scratch, not published)"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :depends-on ("cffi" "bordeaux-threads" "float-features" "trivial-garbage" "closer-mop"
+               "static-vectors" "buffer-protocol" "asdf-python" "event-protocol"
+               "cl-stack-executors"))

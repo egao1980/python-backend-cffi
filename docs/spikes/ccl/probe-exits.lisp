@@ -1,0 +1,8 @@
+(defpackage :spike (:use :cl)) (in-package :spike)
+(load "exits.lisp")
+(defun call (f) (funcall f))
+(format t "~&A~%") (force-output)
+(print (catch 'tg (with-exits-stopped (p) (call (lambda () (throw 'tg :x))) (list :stopped p))))
+(format t "~&B~%") (force-output)
+(print (catch 'tg (let ((p (with-exits-stopped (p) (call (lambda () (throw 'tg (values :a :b)))) p))) (format t "~&B2 ~S ~S~%" p (exit-live-p p)) (force-output) (resume-exit p))))
+(terpri)

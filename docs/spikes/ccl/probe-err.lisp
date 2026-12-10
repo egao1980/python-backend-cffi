@@ -1,0 +1,12 @@
+(load (merge-pathnames "common.lisp" *load-truename*))
+(in-package :spike)
+(start)
+(defmacro step* (name form) `(progn (format t "~&~A ...~%" ,name) (force-output) (format t "~&~A → ~S~%" ,name ,form) (force-output)))
+(with-gil
+  (step* "rt" (exc "PyExc_RuntimeError"))
+  (step* "unicode" (cffi:foreign-funcall "PyUnicode_FromString" :string "hi" :pointer))
+  (step* "setobject" (cffi:foreign-funcall "PyErr_SetObject" :pointer (exc "PyExc_RuntimeError") :pointer (cffi:foreign-funcall "PyUnicode_FromString" :string "hi" :pointer) :void))
+  (step* "clear" (cffi:foreign-funcall "PyErr_Clear" :void))
+  (step* "setstring-ff" (cffi:foreign-funcall "PyErr_SetString" :pointer (exc "PyExc_RuntimeError") :string "boom" :void))
+  (step* "clear" (cffi:foreign-funcall "PyErr_Clear" :void)))
+(ccl:quit 0)
