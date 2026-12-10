@@ -320,7 +320,7 @@ PR #12. Done:
   `py-await-on-loop-thread`, `asyncio-loop-error`.
 - Tests: one test system, file order = core, `tests/async/` (package
   `python-backend-cffi/async/tests`), `tests/final-test.lisp` (stop-python, checks the loop
-  stop). 21 async tests, 98 assertions; every wait has a timeout. Real stack backend:
+  stop). 22 async tests, 98 assertions; every wait has a timeout. Real stack backend:
   `event-backend-libuv` (gather of 100 promises, task group cancelling Python siblings).
 
 Stack change: event-protocol 0.7.0 `on-settled` (thread-safe non-blocking observer of a
