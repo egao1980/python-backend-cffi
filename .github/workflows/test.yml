@@ -8,11 +8,14 @@ on:
   workflow_dispatch:
 
 jobs:
-  # Three OSes, uv's default Python.
+  # Three OSes, uv-managed 3.14 (runner system Pythons are 3.12: unsupported).
   test:
     uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
     with:
       uv: "true"
+      env: |
+        PYTHON_BACKEND_CFFI_PYTHON=3.14
+        UV_PYTHON_PREFERENCE=only-managed
 
   # Every supported Python on Linux, one process per version.
   versions:
