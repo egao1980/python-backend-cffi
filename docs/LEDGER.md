@@ -863,6 +863,9 @@ with the ABCL additions (3.14 run). Full matrix on the split (941 each):
 3.15t: All 4 tests passed; Python 3.15.2 (PYTHON-3.15T)
 ```
 
+Final tree (PR #37, with the ABCL additions), same machine: 946 checks on each of 3.13,
+3.14, 3.15, 3.14t, 3.15t, all 4 suites passed.
+
 One skip per run, on purpose: the null host's capability gate
 (`host null host lacks :PINNED-VIEWS (has NIL)`).
 
@@ -870,6 +873,34 @@ Other Lisps, same tree: the core alone loads on CCL 1.14 and ECL 26.5.5 (arm64,
 `CORE-LOADED host=null host caps=NIL`); the umbrella stops on both with
 `python-backend-cffi needs SBCL on x86-64 or arm64; this is ECL arm64. (CCL, ECL and ABCL
 hosts are planned. …)`.
+
+Release 0.3.0:
+
+- PR #34 (spike files) and #37 (R0) merged on green; #37 CI run 48532229046: all 10 test
+  legs green (3 OSes on 3.14, Linux × 3.13 / 3.14 / 3.15 / 3.14t / 3.15t, Windows 3.14t,
+  newest SBCL).
+- Publish run 48532869616 green. `cl-repo info python-backend-cffi:0.3.0`: provides
+  `python-backend-cffi,python-backend-cffi/core,python-backend-cffi/sbcl,python-backend-cffi/no-host,python-backend-cffi/async`;
+  depends-on adds `closer-mop,atomics`.
+- Registry consumer (fresh scratch dir, the 0.2.0 smoke with `(:version "python-backend-cffi"
+  "0.3.0")`, `:defsystem-depends-on ("python-backend-cffi")`, `cl-repo test`): lock has
+  python-backend-cffi 0.3.0, atomics 1.0.0, closer-mop 1.0.0. First run failed on the known
+  struct layout clash (0.2.0's fasls loaded first: `change in instance length of class
+  PENDING-EXIT`, cl-repository#400); the rerun passed:
+
+```
+python-backend-cffi 0.3.0, Python 3.15.2 (PYTHON-3.15)
+from ~/.local/share/cl-repository/systems/python-backend-cffi/0.3.0/
+Counter from Python: ("Counter" 42) ok
+back as the CLOS object: PBC-SMOKE::COUNTER ok
+numpy over with-python-view: 8.0d0 ok
+Lisp sees numpy's write: 2.0d0 ok
+pins left: 0 ok
+await 20 levels deep (pool of 16): 3 ok
+numpy wrapped in 1.02 s; cache HIT 0, MISS 1, STALE 0, WRITE-FAILED 0
+numpy via the wrapper: 6 ok
+smoke: all ok
+```
 
 ## What R2/R3 (CCL, ECL hosts) need to know
 
