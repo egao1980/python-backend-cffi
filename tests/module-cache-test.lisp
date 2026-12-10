@@ -126,19 +126,30 @@ sys.modules['pbc_cache_dyn'] = pbc_cache_dyn")
 ;;; Python in this venv and defines the same packages.
 
 (defun child-asdf-forms ()
-  (let ((dirs (remove-duplicates
-               (loop for name in (asdf:registered-systems)
-                     for file = (ignore-errors (asdf:system-source-file (asdf:find-system name nil)))
-                     when file collect (uiop:native-namestring (uiop:pathname-directory-pathname file)))
-               :test #'string=))
-        (translations (loop for entry in (first asdf::*output-translations*)
-                            when (every (lambda (x) (or (eq x t) (pathnamep x))) entry)
-                              collect entry)))
+  "Forms that give a new Lisp this image's systems: the same .asd file for each
+(two package directories can both hold a cffi.asd; the directory order must
+not pick the other version), the directories as a fallback, the same fasls."
+  (let* ((files (loop for name in (asdf:registered-systems)
+                      for file = (ignore-errors (asdf:system-source-file (asdf:find-system name nil)))
+                      when (and file (string= name (asdf:primary-system-name name)))
+                        collect (cons name (uiop:native-namestring file))))
+         (dirs (remove-duplicates
+                (loop for entry in files
+                      collect (uiop:native-namestring (uiop:pathname-directory-pathname (cdr entry))))
+                :test #'string=))
+         (translations (loop for entry in (first asdf::*output-translations*)
+                             when (every (lambda (x) (or (eq x t) (pathnamep x))) entry)
+                               collect entry)))
     (with-standard-io-syntax
       (list "(require :asdf)"
             (format nil "(asdf:initialize-source-registry '~S)"
                     `(:source-registry ,@(loop for d in dirs collect (list :directory d))
                                        :inherit-configuration))
+            (format nil "(let ((files '~S))
+  (push (lambda (name)
+          (let ((file (cdr (assoc (asdf:primary-system-name name) files :test (function string=)))))
+            (and file (probe-file file))))
+        asdf:*system-definition-search-functions*))" files)
             (format nil "(asdf:initialize-output-translations '~S)"
                     `(:output-translations ,@translations :inherit-configuration))))))
 
