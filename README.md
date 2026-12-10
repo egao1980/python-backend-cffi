@@ -480,6 +480,49 @@ venv through asdf-python, then imports again), `asdf:retry`, `continue`
 - Instances are ordinary Python objects: `isinstance` works, they round-trip
   as the same object.
 
+## CLOS classes as Python types
+
+```lisp
+(defclass account ()
+  ((owner :initarg :owner :accessor account-owner)
+   (balance :initarg :balance :initform 0 :accessor account-balance)))
+(defgeneric deposit (account amount)
+  (:method ((a account) amount) (incf (account-balance a) amount)))
+
+(py:py-export-class 'account :methods '(deposit))  ; before or after start-python
+```
+
+```python
+import lisp
+from lisp.types import Account
+a = Account(owner="ann")    # make-instance 'account :owner "ann"
+a.deposit(10)               # (deposit a 10)
+a.balance += 5              # through the accessors
+isinstance(a, lisp.Object)  # True
+```
+
+`(py-export-class class &key name module methods slots doc)`: instances of
+`class` and its subclasses then cross as the type `name` (default
+`account` → `Account`) in `module` (default `lisp.types`).
+`(find-python-type class)` gives the type.
+
+- Bases: the nearest exported classes in the class precedence list, else
+  `lisp.Object`. Diamonds work; when C3 refuses, `python-type-mro-conflict`.
+- Slots: attributes (`x-pos` → `x_pos`), read and written through the slot's
+  reader / writer when it has one, looked up at each access. Unbound →
+  `AttributeError`; `del` → `slot-makunbound`. `:slots`: a list hides the rest.
+- `:methods`: generic function names, or `(python-name gf &key kind)` with
+  `:kind :property`. Looked up at each call; dunders work (`("__lt__" less)`).
+- `T(**kw)` → `make-instance` with `:kw` initargs; positional → `TypeError`.
+- `repr` from `print-object`; `==` and `hash` by identity; back as the `eq`
+  object. `py-proxy` still gives a plain `lisp.Object`.
+- `defclass` again: bases follow; slots and methods are read at access time.
+- Python subclasses: in Lisp the instance is the CLOS object (generic
+  functions see the Lisp class only). While Python holds it, it goes back to
+  Python as the same Python object, with its attributes and overrides; once
+  Python drops it, as the exported type. A subclass with other constructor
+  arguments overrides `__new__` and calls `super().__new__(cls, **initargs)`.
+
 ## Low level
 
 For extending the library or debugging a start.
@@ -508,6 +551,7 @@ For extending the library or debugging a start.
 | `lisp-exit-lost` | a `lisp.LispUnwind` raised again after its target is gone | |
 | `python-module-not-found` (module, venv, cause) | `define-python-module` | `install-python-package`, `asdf:retry`, `continue` |
 | `python-class-undefined` | `find-python-class` before the class was made | |
+| `python-type-mro-conflict` (class, bases, cause) | `py-export-class`: Python's MRO refuses the bases | `continue` at start |
 | `python-task-cancelled`, `py-await-on-loop-thread`, `asyncio-loop-error` | async | |
 
 All are `python-backend-error`. Restart names match asdf-python and
@@ -529,7 +573,7 @@ python-backend-py4cl2 (`python-running-elsewhere`, `restart-python`).
 | async iteration, async with | done | done |
 | modules as packages | n/a | done; async-aware wrappers not yet (#16) |
 | subclass a Python class | n/a | done (`define-python-class`) |
-| CLOS classes as Python types | not yet: proxies only (#17) | n/a |
+| CLOS classes as Python types | done, opt in (`py-export-class`) | n/a |
 | free-threaded builds | done on Linux and macOS; Windows not in CI (#3) | done |
 
 ## Limits

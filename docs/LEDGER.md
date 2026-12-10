@@ -593,3 +593,20 @@ cl-repository#398.
 - Modules as Lisp packages (`define-python-module`), Python classes in Lisp (`define-python-class`).
 - Limits: SBCL x86-64 / arm64 only; one interpreter per image, `stop-python` final; numpy
   wrapping ~1 s per start; sibling `python-backend-py4cl2` covers other Lisps (subprocess).
+
+## Lane CLOS: CLOS classes as Python types (#17, 2026-12-10)
+
+- `py-export-class` (src/clos-types.lisp): one Python type per exported
+  standard class, a subtype of `lisp.Object` made by `py-make-class`
+  (`__slots__ = ()`, `__new__` → `make-instance`, `__lisp_class__`).
+- Bases: nearest exported classes in the precedence list; C3 refusal →
+  `python-type-mro-conflict`. A class dependent (`sb-mop:add-dependent` on
+  each class in the list) resets `__bases__` after a `defclass`.
+- `%proxy-type-p` also takes subtypes of `lisp.Object` (`PyType_IsSubtype`,
+  only once a type was exported). Getattr / setattr of instances of exported
+  classes go through readers / writers; other names → generic lookup.
+- Python subclasses: weakref (`PyWeakref_NewRef`) per CLOS object, so the
+  same Python object goes back while Python holds it.
+- New C symbols (lazy, stable ABI): `PyObject_GenericSetAttr`,
+  `PyType_IsSubtype`, `PyWeakref_NewRef`. No version-specific code.
+- Tests: tests/clos-type-test.lisp (README example included).

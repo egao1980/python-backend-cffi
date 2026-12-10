@@ -58,12 +58,16 @@ entry went, else NIL."
 (defvar *iterator-proxy-type* nil "lisp.Iterator (a Lisp closure as a Python iterator).")
 (defvar *buffer-proxy-type* nil "lisp.Buffer (exports a stack buffer's memory).")
 
+(defvar *proxy-subtypes-p* nil
+  "True once a subtype of lisp.Object exists (PY-EXPORT-CLASS, clos-types.lisp).")
+
 (defun %proxy-type-p (type)
   (and *proxy-type*
        (or (cffi:pointer-eq type *proxy-type*)
            (cffi:pointer-eq type *function-proxy-type*)
            (cffi:pointer-eq type *iterator-proxy-type*)
-           (cffi:pointer-eq type *buffer-proxy-type*))))
+           (cffi:pointer-eq type *buffer-proxy-type*)
+           (and *proxy-subtypes-p* (= 1 (%py-type-is-subtype type *proxy-type*))))))
 
 (defun %proxy-pointer-p (pointer)
   "True when POINTER is a lisp.Object. Under the GIL."
