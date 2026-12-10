@@ -1,0 +1,105 @@
+[3.14] Q1.init ok PEP-741
+[3.14] Q1.simple-string ok PyRun_SimpleString
+[3.14] Q1.eval ok PyRun_String eval
+[3.14] Q1.float-traps-masked ok with-float-traps-masked → (inf, nan, 1e-318)
+[3.14] Q1.lisp-traps-after ok Lisp (/ 1d0 0d0) after the masked call → 1D++0 (no hardware traps on this platform: masking is a no-op here)
+[3.14] Q1.ccl-set-fpu-mode ok ccl:set-fpu-mode masking → inf
+[3.14] Q2.same-thread ok lisp_add(1,2,3) on the calling thread → 6; bt2 sees listener
+[3.14] Q2.python-threads ok 4 threading.Thread x 3 calls → [100, 100, 100, 101, 101, 101, 102, 102, 102, 103, 103, 103]
+[3.14] Q2.foreign-thread-identity ok each Python thread maps to one Lisp process (4 for 4)
+[3.14] Q2.bt2-in-foreign-callback ok make-thread + join-thread + global special inside a Python-thread callback → [1]
+[3.14] Q3.normal ok values ("42"); lisp cleanups NIL; python ['py-finally']
+[3.14] Q3.throw ok values (:A :B :C); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.14] Q3.return-from ok values (:X :Y); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.14] Q3.return-from-40 ok values (0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39); lisp cleanups (:INNER); python ['py-finally']
+[3.14] Q3.go ok values (:WENT); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.14] Q3.invoke-restart ok values ((7 8)); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.14] Q3.handler-case-inner-exit ok values (:CAUGHT); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.14] Q3.nested ok values (:DEEP); lisp cleanups (:INNER :MIDDLE :OUTER); python ['py-finally', 'py-finally']
+[3.14] Q3.foreign-thread-throw ok throw to a tag not on the Python thread → ['LispError'] (control-error before any unwinding)
+[3.14] Q3.stress ok 4 Lisp threads x 1250 throws through Python with GCs → (1250 1250 1250 1250)
+[3.14] Q3.lost-exit ok resume of an exit whose catch frame is gone → LISP-EXIT-LOST
+[3.14] Q4.init-thread ok Lisp frames on the pthread stack: T; dealloc prompt: [1]; deep recursion → RecursionError
+[3.14] Q4.bt2-thread ok Lisp frames on the pthread stack: T; dealloc prompt: [1]; deep recursion → RecursionError
+[3.14] Q4.bt2-thread-deep-lisp ok Lisp frames on the pthread stack: T; dealloc prompt: [1]; deep recursion → RecursionError
+[3.14] Q4.set-stack-protection-symbol ok symbol resolves (not needed on CCL: bounds already right)
+[3.14] Q5.memoryview-static ok numpy over a :STATIC buffer: numpy sum 60.0 after Lisp writes + 2 GCs; Lisp sees numpy's write: 50.0D0
+[3.14] Q5.memoryview-foreign ok numpy over a :FOREIGN buffer: numpy sum 60.0 after Lisp writes + 2 GCs; Lisp sees numpy's write: 50.0D0
+[3.14] Q5.py-buffer ok Lisp writes numpy memory through a :foreign stack buffer → [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+[3.14] Q5.with-pointer-to-ivector ok short view over a heap vector under WITHOUT-GCING → 21.0 (no Lisp callbacks or long-lived views allowed)
+[3.14] Q5.static-vectors-impl ok static-vectors backend on CCL: ccl:make-heap-ivector
+[3.14t] Q1.init ok PEP-741
+[3.14t] Q1.simple-string ok PyRun_SimpleString
+[3.14t] Q1.eval ok PyRun_String eval
+[3.14t] Q1.float-traps-masked ok with-float-traps-masked → (inf, nan, 1e-318)
+[3.14t] Q1.lisp-traps-after ok Lisp (/ 1d0 0d0) after the masked call → 1D++0 (no hardware traps on this platform: masking is a no-op here)
+[3.14t] Q1.ccl-set-fpu-mode ok ccl:set-fpu-mode masking → inf
+[3.14t] Q2.same-thread ok lisp_add(1,2,3) on the calling thread → 6; bt2 sees listener
+[3.14t] Q2.python-threads ok 4 threading.Thread x 3 calls → [100, 100, 100, 101, 101, 101, 102, 102, 102, 103, 103, 103]
+[3.14t] Q2.foreign-thread-identity ok each Python thread maps to one Lisp process (4 for 4)
+[3.14t] Q2.bt2-in-foreign-callback ok make-thread + join-thread + global special inside a Python-thread callback → [1]
+[3.14t] Q3.normal ok values ("42"); lisp cleanups NIL; python ['py-finally']
+[3.14t] Q3.throw ok values (:A :B :C); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.14t] Q3.return-from ok values (:X :Y); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.14t] Q3.return-from-40 ok values (0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39); lisp cleanups (:INNER); python ['py-finally']
+[3.14t] Q3.go ok values (:WENT); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.14t] Q3.invoke-restart ok values ((7 8)); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.14t] Q3.handler-case-inner-exit ok values (:CAUGHT); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.14t] Q3.nested ok values (:DEEP); lisp cleanups (:INNER :MIDDLE :OUTER); python ['py-finally', 'py-finally']
+[3.14t] Q3.foreign-thread-throw ok throw to a tag not on the Python thread → ['LispError'] (control-error before any unwinding)
+[3.14t] Q3.stress ok 4 Lisp threads x 1250 throws through Python with GCs → (1250 1250 1250 1250)
+[3.14t] Q3.lost-exit ok resume of an exit whose catch frame is gone → LISP-EXIT-LOST
+[3.14t] Q4.init-thread ok Lisp frames on the pthread stack: T; dealloc prompt: [1]; deep recursion → RecursionError
+[3.14t] Q4.bt2-thread ok Lisp frames on the pthread stack: T; dealloc prompt: [1]; deep recursion → RecursionError
+[3.14t] Q4.bt2-thread-deep-lisp ok Lisp frames on the pthread stack: T; dealloc prompt: [1]; deep recursion → RecursionError
+[3.14t] Q4.set-stack-protection-symbol ok symbol resolves (not needed on CCL: bounds already right)
+[3.14t] Q5.memoryview-static ok numpy over a :STATIC buffer: numpy sum 60.0 after Lisp writes + 2 GCs; Lisp sees numpy's write: 50.0D0
+[3.14t] Q5.memoryview-foreign ok numpy over a :FOREIGN buffer: numpy sum 60.0 after Lisp writes + 2 GCs; Lisp sees numpy's write: 50.0D0
+[3.14t] Q5.py-buffer ok Lisp writes numpy memory through a :foreign stack buffer → [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+[3.14t] Q5.with-pointer-to-ivector ok short view over a heap vector under WITHOUT-GCING → 21.0 (no Lisp callbacks or long-lived views allowed)
+[3.14t] Q5.static-vectors-impl ok static-vectors backend on CCL: ccl:make-heap-ivector
+[3.13] Q1.init ok PY-INITIALIZE-EX
+[3.13] Q1.simple-string ok PyRun_SimpleString
+[3.13] Q1.eval ok PyRun_String eval
+[3.13] Q1.float-traps-masked ok with-float-traps-masked → (inf, nan, 1e-318)
+[3.13] Q1.lisp-traps-after ok Lisp (/ 1d0 0d0) after the masked call → 1D++0 (no hardware traps on this platform: masking is a no-op here)
+[3.13] Q1.ccl-set-fpu-mode ok ccl:set-fpu-mode masking → inf
+[3.13] Q2.same-thread ok lisp_add(1,2,3) on the calling thread → 6; bt2 sees listener
+[3.13] Q2.python-threads ok 4 threading.Thread x 3 calls → [100, 100, 100, 101, 101, 101, 102, 102, 102, 103, 103, 103]
+[3.13] Q2.foreign-thread-identity ok each Python thread maps to one Lisp process (4 for 4)
+[3.13] Q2.bt2-in-foreign-callback ok make-thread + join-thread + global special inside a Python-thread callback → [1]
+[3.13] Q3.normal ok values ("42"); lisp cleanups NIL; python ['py-finally']
+[3.13] Q3.throw ok values (:A :B :C); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.13] Q3.return-from ok values (:X :Y); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.13] Q3.return-from-40 ok values (0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39); lisp cleanups (:INNER); python ['py-finally']
+[3.13] Q3.go ok values (:WENT); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.13] Q3.invoke-restart ok values ((7 8)); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.13] Q3.handler-case-inner-exit ok values (:CAUGHT); lisp cleanups (:INNER :OUTER); python ['py-finally']
+[3.13] Q3.nested ok values (:DEEP); lisp cleanups (:INNER :MIDDLE :OUTER); python ['py-finally', 'py-finally']
+[3.13] Q3.foreign-thread-throw ok throw to a tag not on the Python thread → ['LispError'] (control-error before any unwinding)
+[3.13] Q3.stress ok 4 Lisp threads x 1250 throws through Python with GCs → (1250 1250 1250 1250)
+[3.13] Q3.lost-exit ok resume of an exit whose catch frame is gone → LISP-EXIT-LOST
+[3.13] Q4.init-thread ok Lisp frames on the pthread stack: T; dealloc prompt: [1]; deep recursion → RecursionError
+[3.13] Q4.bt2-thread ok Lisp frames on the pthread stack: T; dealloc prompt: [1]; deep recursion → RecursionError
+[3.13] Q4.bt2-thread-deep-lisp ok Lisp frames on the pthread stack: T; dealloc prompt: [1]; deep recursion → RecursionError
+[3.13] Q5.memoryview-static ok numpy over a :STATIC buffer: numpy sum 60.0 after Lisp writes + 2 GCs; Lisp sees numpy's write: 50.0D0
+[3.13] Q5.memoryview-foreign ok numpy over a :FOREIGN buffer: numpy sum 60.0 after Lisp writes + 2 GCs; Lisp sees numpy's write: 50.0D0
+[3.13] Q5.py-buffer ok Lisp writes numpy memory through a :foreign stack buffer → [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+[3.13] Q5.with-pointer-to-ivector ok short view over a heap vector under WITHOUT-GCING → 21.0 (no Lisp callbacks or long-lived views allowed)
+[3.13] Q5.static-vectors-impl ok static-vectors backend on CCL: ccl:make-heap-ivector
+Q6 ok cffi NIL
+Q6 ok bordeaux-threads 0.9.4
+Q6 ok float-features 1.1.0
+Q6 ok trivial-garbage NIL
+Q6 ok closer-mop 1.0.0
+Q6 ok static-vectors 1.9.3
+Q6 ok buffer-protocol 0.2.0
+Q6 ok asdf-python 0.4.2
+Q6 ok event-protocol 0.7.0
+Q6 ok event-protocol/promises NIL
+Q6 ok cl-stack-executors 0.2.0
+Q8 ok finalizers ran: 199; on processes ("Initial")
+X86.throw ok (:A :B :C) cleanups (:INNER :STOPPED :OUTER)
+X86.return-from ok (:X :Y) cleanups (:INNER :STOPPED :OUTER)
+X86.go ok (:WENT) cleanups (:INNER :STOPPED :OUTER)
+X86.invoke-restart ok ((7 8)) cleanups (:INNER :STOPPED :OUTER)

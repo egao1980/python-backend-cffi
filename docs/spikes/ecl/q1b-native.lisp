@@ -1,0 +1,22 @@
+;;; Q1b: ECL's native route: ffi:clines / ffi:c-inline against Python.h, libpython
+;;; linked into the compiled fasl. Compiled with the include/lib flags set at
+;;; compile time (see the eval-when).
+(in-package #:spike)
+(eval-when (:compile-toplevel)
+  (let ((inc (py-query "import sysconfig;print(sysconfig.get_paths()['include'])"))
+        (lib (py-query "import sysconfig;print(sysconfig.get_config_var('LIBDIR'))"))
+        (name (py-query "import sysconfig;print(sysconfig.get_config_var('LDLIBRARY')[3:].rsplit('.',1)[0])")))
+    (setf c::*user-cc-flags* (format nil "-I~A" inc)
+          c::*user-ld-flags* (format nil "-L~A -l~A -Wl,-rpath,~A" lib name lib))))
+(ffi:clines "#define PY_SSIZE_T_CLEAN" "#include <Python.h>")
+(defun native-version ()
+  (ffi:c-inline () () :cstring "Py_GetVersion()" :one-liner t))
+(defun native-run (code)
+  (ffi:c-inline (code) (:cstring) :int "PyRun_SimpleString(#0)" :one-liner t))
+(defun native-initialized-p ()
+  (ffi:c-inline () () :int "Py_IsInitialized()" :one-liner t))
+(report t "native: Py_GetVersion through c-inline" (subseq (native-version) 0 20))
+(report (zerop (native-initialized-p)) "native: not initialized yet")
+(start)
+(report (= 1 (native-initialized-p)) "native: sees the interpreter CFFI started (same libpython)")
+(report (zerop (with-gil (native-run "print('   hello from c-inline PyRun_SimpleString')"))) "native: PyRun_SimpleString")

@@ -1,0 +1,15 @@
+; cl-repo: dependencies from cl-repo.lock (14 packages)
+;;; Loading #P"/opt/homebrew/lib/ecl-26.5.5/asdf.fas"
+;;; Loading #P"/private/tmp/claude-501/s/098316215317/scratchpad/spike-ecl/q6-deps.lisp"
+== Q6 results ==
+ok   cffi  (0.4s)
+ok   float-features 1.1.0 (2.9s)
+ok   trivial-garbage  (0.0s)
+ok   bordeaux-threads 0.9.4 (0.1s)
+ok   closer-mop 1.0.0 (0.0s)
+ok   buffer-protocol 0.2.0 (3.1s)
+ok   asdf-python 0.4.2 (1.3s)
+ok   event-protocol 0.7.0 (1.1s)
+ok   event-protocol/promises  (1.1s)
+ok   cl-stack-executors 0.2.0 (1.9s)
+ok   blackbird 0.5.2 (0.0s)

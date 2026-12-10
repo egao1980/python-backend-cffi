@@ -1,0 +1,7 @@
+(defsystem "spike-ecl"
+  :version "0.0.1"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :depends-on ((:version "cffi" "0.24.1")
+               "float-features" "trivial-garbage" "bordeaux-threads" "closer-mop"
+               "buffer-protocol" "asdf-python" "event-protocol" "cl-stack-executors"))

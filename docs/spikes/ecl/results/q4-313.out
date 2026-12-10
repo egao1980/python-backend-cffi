@@ -1,0 +1,7 @@
+; cl-repo: dependencies from cl-repo.lock (14 packages)
+;;; Loading #P"/opt/homebrew/lib/ecl-26.5.5/asdf.fas"
+FAIL [3.13] PyUnstable_ThreadState_SetStackProtection exported (n/a on 3.13)
+ok   [3.13] dealloc on the main (init) thread immediate
+ok   [3.13] dealloc on an ECL-made thread (no stack report) immediate
+ok   [3.13] dealloc on a bt2 thread inside an ECL thread immediate
+ok   [3.13] deep Python recursion, main thread RecursionError at depth 4999 (maximum recursion depth exceeded)

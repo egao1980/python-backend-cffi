@@ -1,0 +1,6 @@
+Q1.init ok PEP-741
+Q1.simple-string ok PyRun_SimpleString
+Q1.eval ok PyRun_String eval
+Q1.float-traps-masked ok with-float-traps-masked → (inf, nan, 1e-318)
+Q1.lisp-traps-after ok Lisp (/ 1d0 0d0) after the masked call → 1D++0 (no hardware traps on this platform: masking is a no-op here)
+Q1.ccl-set-fpu-mode ok ccl:set-fpu-mode masking → inf

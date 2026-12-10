@@ -1,0 +1,15 @@
+;;; CFFI on ECL with *cffi-ecl-method* :dlopen while compiling this file:
+;;; defcfun / foreign-funcall-pointer compile to c-inline calls.
+(eval-when (:compile-toplevel) (setf cffi-sys:*cffi-ecl-method* :dlopen))
+(in-package #:spike)
+(load-python)
+(defmacro timed2 (n &body body)
+  `(let ((t0 (get-internal-real-time)))
+     (dotimes (i ,n) ,@body)
+     (/ (* 1d6 (/ (- (get-internal-real-time) t0) internal-time-units-per-second)) ,n)))
+(cffi:defcfun ("Py_IsInitialized" %is-init-dl) :int)
+(defvar *p2* (cffi:foreign-symbol-pointer "Py_IsInitialized"))
+(defun via-pointer () (cffi:foreign-funcall-pointer *p2* () :int))
+(let ((n 200000))
+  (report (zerop (%is-init-dl)) "defcfun compiled with :dlopen" (format nil "~,3F us" (timed2 n (%is-init-dl))))
+  (report (zerop (via-pointer)) "foreign-funcall-pointer compiled with :dlopen" (format nil "~,3F us" (timed2 n (via-pointer)))))

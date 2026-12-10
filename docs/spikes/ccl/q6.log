@@ -1,0 +1,14 @@
+; cl-repo: dependencies from cl-repo.lock (14 packages)
+lisp Clozure Common Lisp Version 1.14 (v1.14) darwinarm64
+Q6 ok cffi NIL
+Q6 ok bordeaux-threads 0.9.4
+Q6 ok float-features 1.1.0
+Q6 ok trivial-garbage NIL
+Q6 ok closer-mop 1.0.0
+Q6 ok static-vectors 1.9.3
+Q6 ok buffer-protocol 0.2.0
+Q6 ok asdf-python 0.4.2
+Q6 ok event-protocol 0.7.0
+Q6 ok event-protocol/promises NIL
+Q6 ok cl-stack-executors 0.2.0
+cffi version NIL
