@@ -946,3 +946,136 @@ smoke: all ok
   buffers copy. `:static` buffers of other element types fail (buffer-protocol#4).
   atomics has no ABCL support: the release queue needs a primitive (e.g. an
   `AtomicReference`) through the host or an atomics port (#35).
+
+## R2: the CCL host, 0.4.0 (2026-12-10)
+
+Contract: cl-workspace `docs/PYTHON-PORTABILITY-PLAN-2026-12-10.md` (phase R2).
+
+Done:
+
+- `python-backend-cffi/ccl` (`src/hosts/ccl.lisp`): in the umbrella's `:feature` deps and
+  `:provides`; CCL x86-64 / arm64 left the no-host condition.
+- Host, per operation:
+  - exits (`:exact-exits`): every CCL exit is a throw to a catch frame. The boundary's
+    cleanup reads the temp-stack state .SPthrow leaves (arm64 and x86-64 layouts), takes
+    the target catch frame, its tag and the values, throws to its own catch. Resume: same
+    thread, the frame still on the chain and the first one with an `eq` tag, then throw
+    again. Tags are never printed (`ccl-exit` prints the count and frame address).
+    Target gone → not live → `lisp-exit-lost`.
+  - float traps: x86-64 masks all traps around a call into Python (CCL's ff-call keeps
+    Lisp's MXCSR) and restores the caller's mode; callbacks get the loading thread's mode.
+    arm64: nothing (CCL has no FP traps there). Both through the protocol.
+  - finalizer thread: the process holding `ccl::*termination-population-lock*` (Initial,
+    in `drain-termination-queue`).
+  - `host-function-name` = `ccl:function-name`. No `:pinned-views`: `:lisp` buffers take
+    `copy-buffer`.
+  - capabilities: `:exact-exits`, plus `:foreign-thread-callbacks` on Linux / FreeBSD
+    x86-64 (see Deviations).
+  - CCL fix at load: `process-whostate-cell` on NIL (a foreign thread's first callback
+    waiting on the all-processes lock before it has a process).
+- Core: `host-forget-weak-key` (new generic, default nothing), called after every use of
+  `*buffer-info*` and `*python-wrappers*` through `%weak-gethash` / `%weak-remhash`. CCL:
+  its hash tables cache the last key strongly; the method stores and removes a key of its
+  own to empty the cache.
+- cffi pinned to 0.24.1.1 for the whole library (plain CFFI symbol lookup on CCL). Test
+  `libpython-symbols-are-exact`: `PyErr_Clear`, `PyErr_SetString`, `Py_DecRef`,
+  `PyErr_GetRaisedException` equal `dlsym(RTLD_DEFAULT, …)` and differ from their `_`
+  twin. Closes #36.
+- Tests:
+  - `ccl-exits-test` (the internals guard): throw / return-from / go / invoke-restart /
+    handler-case × 0, 1, 2, 3, 40 values at a fake boundary and through Python; normal
+    return; nested boundaries; cleanups once; 300 in a row; a dead target is not live,
+    refused, prints safely; a throw from a Python thread to a tag on another thread ends
+    in Python. Failure messages name the CCL version and the CCL sources to compare.
+  - `ccl-host-capabilities`; `first-callbacks-from-many-threads-at-once` (10 bursts × 32
+    Python threads entering Lisp at once).
+  - portable: `module-test` lambda lists (`ccl:arglist`), `module-cache-test` child Lisp
+    (CCL: kernel + image), stack bounds through the protocol, `full-gc` (CCL: register a
+    fresh finalizer first), trap probe uses its quotient (CCL drops an unused division).
+  - gates: tests calling Lisp from Python threads need `:foreign-thread-callbacks`;
+    `float-traps-in-callbacks` skips where Lisp has no traps; async pinned-view test uses
+    `:static` buffers without `:pinned-views`.
+- CI: `ccl-linux` (test-system-impl, `ccl-bin` 1.14, 3.14 and 3.14t) and `ccl-macos` (the
+  self-hosted Mac only, `ros -L ccl-bin/1.14`; skipped when the Mac is away, never hosted
+  macOS: its CCL is x86-64).
+- README: CCL column, Limits, Tests, `host-forget-weak-key`, OCI 0.4.0.
+
+Deviations:
+
+- CCL macOS has no `:foreign-thread-callbacks` (#40). CCL kernel hang: a Python thread
+  that called Lisp ends during a GC; pthread already cleared the TSD tcr, the suspend
+  signal makes a new tcr under `TCR_AREA_LOCK`, which the GC holds. Seen on 3.14t (sample:
+  `pthread_exit → shutdown_thread_tcr → lock → _sigtramp → suspend_resume_handler →
+  new_tcr → lock`; GC in `suspend_other_threads`). Linux builds keep the tcr in TLS. Eight
+  tests skip there with the capability message.
+- `buffer-release-from-finalizer` skips on CCL when the one view left is the first key of
+  `*buffer-info*` (#41): CCL's GC marks that key strongly (`traditional_mark_weak_htabv` /
+  `ncircle_mark_weak_htabv` mark one word past the header). About 1 run in 3; seen on
+  Linux x86-64 CI and locally.
+- CCL bugs worked around in the host: `process-whostate-cell` on NIL; the hash key cache.
+
+Issues: closed #36; filed #40 (CCL macOS thread-exit hang), #41 (CCL weak-table first key).
+
+Evidence:
+
+SBCL regression, local macOS arm64, SBCL 2.6.11, numpy on, after the core change: 3.13
+954 checks, 3.14 955, 3.15 955, 3.14t 955, 3.15t 955; all 4 suites passed each. Skips: the
+null host gate and three "not CCL" skips.
+
+CCL 1.14 arm64, local macOS (`ros -L ccl-bin/1.14 … cl-repo.ros test`), numpy on, one
+process at a time, final tree:
+
+```
+3.13:  All 4 tests passed; 1009 checks; Python 3.13.18 (PYTHON-3.13)
+3.14:  All 4 tests passed; 1010 checks; Python 3.14.10 (PYTHON-3.14)
+3.15:  All 4 tests passed; 1010 checks; Python 3.15.2 (PYTHON-3.15)
+3.14t: All 4 tests passed; 1008 checks; Python 3.14.10 (PYTHON-3.14T)
+3.15t: All 4 tests passed; 1010 checks; Python 3.15.2 (PYTHON-3.15T)
+```
+
+Skips on each CCL arm64 run, with their messages:
+
+- no float traps on arm64 (1): `Clozure Common Lisp arm64 has no float traps: (/ 1d0 0d0) is 1D++0 in Lisp too`
+- no `:foreign-thread-callbacks` on macOS (8), no `:pinned-views` (3), the null host
+  gate (1), `not SBCL` (1)
+- 3.14t only, this run: the #41 skip (`19 of 20 views released; the last one is the first
+  key of a weak table …`)
+
+Before the macOS capability change, with `:foreign-thread-callbacks` on: 3.13, 3.14, 3.15,
+3.14t and 3.15t all passed (1026–1028 checks); a 3.14t rerun with the burst test hung
+(#40).
+
+CI, PR #39, run 48545149203: all 13 test legs green.
+
+- `ccl-linux` 3.14 (Python 3.14.10) and 3.14t (Python 3.14.10 free-threaded): CCL 1.14
+  linuxx8664, all 4 suites, 1029 checks each. Float traps real (`Lisp float traps apply in
+  a callback`), x86-64 exit layouts pass the guard, Python-thread callbacks on. Skips:
+  `:pinned-views` (3), null host (1), `not SBCL` (1).
+- `ccl-macos` (self-hosted Mac, CCL 1.14 darwinarm64, Python 3.14.10): all 4 suites, 1010
+  checks, the same skips as local.
+- The 10 SBCL legs unchanged and green.
+
+SBCL on the final tree, 3.14: 955 checks, all 4 suites passed.
+
+## What R3 (ECL) and R1 (ABCL) need to know
+
+- A host file plus three `.asd` lines (umbrella `:feature`, `:provides`, the no-host
+  condition). `host-test` has a capabilities test per host; copy `ccl-host-capabilities`.
+- Test helpers are portable now: `module-test` lambda lists (`#+sbcl` / `#+ccl`, else an
+  error: add your Lisp), `module-cache-test` `child-lisp-command` (SBCL, CCL; others skip
+  the new-process test until added), `full-gc` in `tests/package.lisp`.
+- Weak tables: core weak-key tables go through `%weak-gethash` / `%weak-remhash`, which
+  call `host-forget-weak-key`; implement it if your hash tables keep a key alive.
+- Python threads: `first-callbacks-from-many-threads-at-once` is the hard test for a
+  foreign thread's first entry and its end; run it on free-threaded builds (3.14t, 3.15t)
+  several times. Both CCL bugs showed up only there.
+- Free-threaded runs also shake out finalizer and GC timing: count stragglers with a weak
+  pointer before blaming the core (`buffer-release-from-finalizer` reports how many views
+  are still reachable).
+- A test helper whose value is unused can be dropped by the compiler (CCL dropped
+  `(/ 1d0 0d0)`): probes must use their results.
+- CI for another Lisp: `test-system-impl.yml` with `lisp: <roswell name>`, `uv: "true"`
+  and the Python env lines works as is (`ccl-linux`). macOS legs: the self-hosted Mac
+  only, `ros -L <lisp>/<version>`, never `ros use`.
+- The exits guard pattern (`ccl-exits-test`): kinds × value counts, nested, 300 in a row,
+  a dead target; messages name the Lisp version and the sources to compare.

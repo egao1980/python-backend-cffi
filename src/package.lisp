@@ -180,6 +180,7 @@
    #:host-callback-pointer
    #:host-function-name
    #:host-compile
+   #:host-forget-weak-key
    #:host-unsupported
    #:host-unsupported-host
    #:host-unsupported-operation

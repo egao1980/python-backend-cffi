@@ -57,6 +57,46 @@
           (ok (and (integerp start) (plusp size)) "C stack bounds of a new thread")))
       (skip (format nil "not SBCL (~A)" (lisp-implementation-type)))))
 
+(deftest ccl-host-capabilities
+  (if (equal (lisp-implementation-type) "Clozure Common Lisp")
+      (progn
+        (ok (eq (type-of py:*host*) 'py::ccl-host) "the umbrella loaded the CCL host")
+        (ok (equal (py:host-name py:*host*) "CCL"))
+        (ok (equal (sort (copy-list (py:host-capabilities)) #'string<)
+                   #+(and x86-64 (or linux freebsd)) '(:exact-exits :foreign-thread-callbacks)
+                   #-(and x86-64 (or linux freebsd)) '(:exact-exits))
+            (format nil "CCL on ~A: ~S" (software-type) (py:host-capabilities)))
+        (ok (not (py:host-capable-p :pinned-views)) "no pinned views: :lisp buffers take COPY-BUFFER")
+        (ok (eq (py:host-function-name py:*host* #'core-source-files) 'core-source-files)
+            "function names")
+        (ok (null (py:host-thread-stack-bounds py:*host*))
+            "C runs on the pthread stack: no bounds to report")
+        (ok (not (py:host-finalizer-thread-p py:*host*)) "this thread is no finalizer thread"))
+      (skip (format nil "not CCL (~A)" (lisp-implementation-type)))))
+
+(defun dlsym-default (name)
+  "dlsym(RTLD_DEFAULT, NAME) as an address, or NIL."
+  (let ((p (cffi:foreign-funcall "dlsym"
+                                 :pointer (cffi:make-pointer #+darwin (ldb (byte 64 0) -2) #-darwin 0)
+                                 :string name :pointer)))
+    (and (not (cffi:null-pointer-p p)) (cffi:pointer-address p))))
+
+;;; #36: CFFI before 0.24.1.1 prepended "_" on CCL/Darwin, and CCL found
+;;; libpython's internal twin (_PyErr_Clear takes a thread state): a crash.
+(deftest libpython-symbols-are-exact
+  (with-python-test
+    #+windows (skip "no dlsym on Windows")
+    #-windows
+    (dolist (name '("PyErr_Clear" "PyErr_SetString" "Py_DecRef" "PyErr_GetRaisedException"))
+      (let ((ours (let ((p (py:host-foreign-symbol-pointer py:*host* name)))
+                    (and p (cffi:pointer-address p))))
+            (exact (dlsym-default name))
+            (twin (dlsym-default (concatenate 'string "_" name))))
+        (ok (and ours (eql ours exact))
+            (format nil "~A resolves to dlsym's address (~@[#x~X~] vs ~@[#x~X~])" name ours exact))
+        (when twin
+          (ok (not (eql ours twin)) (format nil "~A is not its twin _~A" name name)))))))
+
 (deftest release-queue-is-lock-free
   (with-python-test
     (py:py-exec "import sys; pbc_q_probe = object()")
@@ -190,6 +230,7 @@ while Python tears the thread down)."
 
 (deftest foreign-threads-attach-and-detach
   (with-python-test
+   (with-capabilities (:foreign-thread-callbacks)
     (py:py-exec "import threading
 def pbc_attach_run(f, n):
     out = []
@@ -211,7 +252,7 @@ def pbc_attach_run(f, n):
                       (sleep 0.02))
              (ok (= 4 (counting-detaches host))
                  (format nil "one detach per thread as Python ended it (~D)" (counting-detaches host))))
-        (setf py:*host* real)))))
+        (setf py:*host* real))))))
 
 ;;; A host-level failure at the boundary (ABCL: a Java StackOverflowError)
 ;;; becomes lisp.LispError in Python and that condition in the Lisp caller.

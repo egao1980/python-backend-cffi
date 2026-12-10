@@ -121,31 +121,45 @@ except lisp.LispError as e:
       (py:py-exec "del pbc_keep")
       nil))))
 
+(defun handle-ids ()
+  (bt2:with-lock-held (py::*handle-lock*)
+    (loop for id being the hash-keys of py::*handles* collect id)))
+
+(defun new-handle-objects (before)
+  "Objects of handles not in BEFORE, for a failure message."
+  (let ((*print-length* 5) (*print-level* 2))
+    (loop for id in (set-difference (handle-ids) before)
+          collect (prin1-to-string (py::%handle-object id)))))
+
 (deftest handle-table-returns-to-baseline
   (with-python-test
     (py:py-exec "import gc, lisp")
     (flet ((settle ()
              (loop repeat 100
                    do (py:py-exec "gc.collect()")
-                      (trivial-garbage:gc :full t)
+                      (full-gc)
                       (sleep 0.02)
                       (py:py-drain-releases)
                    until (<= (py::handle-count) 0)
                    finally (return (py::handle-count)))))
-      (let ((base (progn (settle) (py::handle-count))))
+      (let* ((base (progn (settle) (py::handle-count)))
+             (before (handle-ids)))
         (proxy-garbage 300)
         (let ((now (loop repeat 100
                          do (py:py-exec "gc.collect()")
-                            (trivial-garbage:gc :full t)
+                            (full-gc)
                             (sleep 0.02)
                             (py:py-drain-releases)
                          until (<= (py::handle-count) base)
                          finally (return (py::handle-count)))))
-          (ok (<= now base) (format nil "handles back to ~D after GC on both sides (now ~D)" base now)))))))
+          (ok (<= now base)
+              (format nil "handles back to ~D after GC on both sides (now ~D~@[, new: ~{~S~^ ~}~])"
+                      base now (and (> now base) (new-handle-objects before)))))))))
 
 (deftest deallocation-on-lisp-threads
-  ;; 3.14+ checks the C stack by address; SBCL threads must report theirs, or
-  ;; every deallocation on them is deferred forever.
+  ;; 3.14+ checks the C stack by address; a host whose threads run C off the
+  ;; pthread stack (SBCL) reports it, or every deallocation there is deferred
+  ;; forever. CCL runs C on the pthread stack: nothing to report (NIL).
   (with-python-test
     (py:py-exec "
 pbc_deleted = 0
@@ -154,12 +168,12 @@ class PbcDel:
         global pbc_deleted
         pbc_deleted += 1
 ")
-    (format t "~&;; C stack here: ~{~A~^ ~}~%" (multiple-value-list (py::%native-stack-region)))
+    (format t "~&;; C stack here: ~{~A~^ ~}~%" (multiple-value-list (py:host-thread-stack-bounds py:*host*)))
     (py:py-exec "x = PbcDel(); del x")
     (ok (eql (py:py-eval "pbc_deleted") 1) "__del__ ran on this thread")
     (bt2:join-thread (bt2:make-thread (lambda ()
                                         (format t "~&;; C stack on a thread: ~{~A~^ ~}~%"
-                                                (multiple-value-list (py::%native-stack-region)))
+                                                (multiple-value-list (py:host-thread-stack-bounds py:*host*)))
                                         (py:py-exec "x = PbcDel(); del x"))))
     (ok (eql (py:py-eval "pbc_deleted") 2) "__del__ ran on a Lisp thread")
     (let ((base (py::handle-count)))

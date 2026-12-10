@@ -4,7 +4,7 @@ Embedded CPython for Common Lisp, through CFFI only: no C compiler, no
 `python3-config`, no shim. Python runs inside the Lisp image, in the venv
 [asdf-python](https://github.com/egao1980/asdf-python) made. Calls go both
 ways, arrays are shared without a copy, and asyncio meets the stack's
-promises. Runs on SBCL (x86-64, arm64) today; CCL, ECL and ABCL hosts are
+promises. Runs on SBCL and CCL (x86-64, arm64); ECL and ABCL hosts are
 planned (see [Lisp implementations](#lisp-implementations)). Alpha: the API
 may still change.
 
@@ -249,7 +249,7 @@ alive while Python holds a proxy.
 
 Exits are stopped at the callback boundary and finished on the Lisp side, so
 no Lisp unwind crosses C frames (the host's job: SBCL internals in
-`src/hosts/sbcl.lisp`). A host without `:exact-exits` drops the exit: Python
+`src/hosts/sbcl.lisp`, CCL catch frames in `src/hosts/ccl.lisp`). A host without `:exact-exits` drops the exit: Python
 still sees `lisp.LispUnwind`, the Lisp caller gets `lisp-exit-lost`.
 
 The module `lisp` is importable in Python: `lisp.eval("(+ 1 2)")`,
@@ -312,7 +312,7 @@ Lifetimes:
   may release its buffer first: the memory lives until Python is done.
 - `:lisp` buffers live in the moving heap: `py-memoryview` refuses them.
   `with-python-view` shares them:
-  - the vector is pinned by the host (SBCL: `sb-sys:with-pinned-objects`) for the body, so a GC
+  - the vector is pinned by the host (SBCL: `sb-sys:with-pinned-objects`; CCL can't pin, see below) for the body, so a GC
     can't move it;
   - at exit the memoryview is released: Python raises `ValueError` on it, and
     a new export from its `lisp.Buffer` raises `BufferError`;
@@ -322,12 +322,16 @@ Lifetimes:
     vector meanwhile. One thread per such buffer: drop arrays inside the body.
   - writes go both ways, with no locking: don't write the same elements from
     Lisp and Python at once.
+  - a host without `:pinned-views` (CCL) can't pin: `with-python-view` of a
+    `:lisp` buffer signals `python-buffer-movable`; restart `copy-buffer`
+    shares a copy (Python's writes don't reach the vector). Use `:static`
+    buffers there for zero-copy.
 
 | Condition | When | Restart |
 | --- | --- | --- |
 | `python-buffer-not-contiguous` | not C-contiguous (`a.T`, `mv[::2]`) | `copy-buffer`: a C-ordered copy |
 | `python-buffer-format-unsupported` | other formats (`e`, structs) | `use-octets`: the same memory as `:u8` |
-| `python-buffer-movable` | `py-memoryview` of a `:lisp` buffer | `copy-buffer`: export a `:static` copy |
+| `python-buffer-movable` | `py-memoryview` of a `:lisp` buffer; `with-python-view` of one without `:pinned-views` | `copy-buffer`: export a `:static` copy |
 | `python-view-escaped` (warning) | a `with-python-view` scope ends while Python holds exports | |
 | `python-buffer-shape-mismatch` | `:shape` does not hold the elements | |
 
@@ -389,8 +393,8 @@ introspection and get their exact arglist after it.
 
 Module cache: the compiled wrappers go into a cache fasl under the venv's
 `.asdf-python/python-backend-cffi/modules/`, one per package, options,
-module version and files (mtimes, sizes), Python build, library and SBCL
-version. Later starts load it after a key check; a stale or unreadable file
+module version and files (mtimes, sizes), Python build, library, Lisp
+implementation and version. Later starts load it after a key check; a stale or unreadable file
 means live introspection, silently, and a new file. `*module-cache*`: `t`
 (default), a directory, or `nil` (off). `:reload` never uses it, nor does a
 module made at run time (no file, not built in).
@@ -640,7 +644,7 @@ python-backend-py4cl2 (`python-running-elsewhere`, `restart-python`).
 | values (numbers, strings, lists, dicts …) | done | done |
 | other objects | done (`lisp.Object` proxies) | done (`python-object`) |
 | errors | done (`lisp.LispError`, `eq` back) | done (`python-error`) |
-| non-local exits through Python frames | done where the host has `:exact-exits` (SBCL; recheck per SBCL release: #8) | n/a |
+| non-local exits through Python frames | done where the host has `:exact-exits` (SBCL, CCL; recheck per release: #8, `ccl-exits-test`) | n/a |
 | iteration | done (lazy proxies, `py-generator`) | done (`do-python`, `py-iterator`) |
 | context managers | n/a | done (`with-python-context`) |
 | zero-copy arrays | done (`py-memoryview`; `:lisp` buffers in `with-python-view`) | done (`py-buffer`) |
@@ -660,14 +664,15 @@ packages, same API.
 
 | | SBCL | CCL | ECL | ABCL |
 | --- | --- | --- | --- | --- |
-| status | done (x86-64, arm64) | planned (spike: works, pure Lisp) | planned (spike: works, small C shim) | planned (spike: works, JNA, a small Java class) |
-| `:exact-exits` | yes | yes in the spike (throw to the catch frame) | yes in the spike (C shim) | yes in the spike (catch the Java `ControlTransfer`, rethrow it later) |
+| status | done (x86-64, arm64) | done, 1.14 (x86-64, arm64) | planned (spike: works, small C shim) | planned (spike: works, JNA, a small Java class) |
+| `:exact-exits` | yes | yes (the exit's catch frame; `ccl-exits-test` guards the internals) | yes in the spike (C shim) | yes in the spike (catch the Java `ControlTransfer`, rethrow it later) |
 | `:pinned-views` | yes | no (only a GC-wide lock) | not needed | no |
 | `:stable-lisp-buffers` | no (moving GC) | no | yes (Boehm does not move) | no (copies) |
-| `:foreign-thread-callbacks` | yes | yes | yes, through a C trampoline | yes (one JVM thread per Python thread, detached when it ends) |
+| `:foreign-thread-callbacks` | yes | Linux, FreeBSD x86-64 only (macOS: a CCL hang, see Limits) | yes, through a C trampoline | yes (one JVM thread per Python thread, detached when it ends) |
 | zero-copy `:static` / `:foreign` | yes | yes | yes | `:foreign` (`:static :f64` fails in buffer-protocol on ABCL) |
-| float traps | masked around calls | none on arm64 | masked | none (JVM) |
+| float traps | masked around calls | masked around calls (x86-64); none on arm64 | masked | none (JVM) |
 | stack bounds for CPython 3.14+ | SBCL's own C stack | nothing needed | nothing needed | pthread stack minus the JVM guard zones |
+| tested (CI) | Linux, macOS, Windows × 3.13–3.15t | Linux x86-64 × 3.14, 3.14t; macOS arm64 × 3.14 (local: 3.13–3.15t) | | |
 
 `(py:host-capabilities)` lists what the running host has. Without a
 capability: exits end as `lisp-exit-lost`; `:lisp` buffers signal
@@ -697,12 +702,24 @@ load. The null host (`python-host` itself) runs every default.
 | `host-callback-definition`, `host-callback-pointer` | define a C callback, its entry point (trampolines) | `cffi:defcallback`, `cffi:get-callback` |
 | `host-function-name` | a compiled function's name | `function-lambda-expression` |
 | `host-compile` | compile module wrappers quietly | `compile` |
+| `host-forget-weak-key` | after each use of a core weak-key table: drop the key the table may cache | nothing |
 
 ## Limits
 
-- SBCL only for now, x86-64 and arm64: other Lisps need a host (see
+- SBCL and CCL, x86-64 and arm64: other Lisps need a host (see
   [Lisp implementations](#lisp-implementations)). Loading on another Lisp
-  stops with "needs SBCL on x86-64 or arm64".
+  stops with "needs SBCL or CCL on x86-64 or arm64".
+- CCL limits:
+  - no pinned views: `with-python-view` of a `:lisp` buffer takes
+    `copy-buffer`; use `:static` buffers for zero-copy;
+  - no float traps on arm64 (CCL has none there);
+  - macOS: no `:foreign-thread-callbacks`. A Python thread that called Lisp
+    and ends while a GC starts can hang the image (CCL kernel: thread exit
+    and GC suspend take the same lock). Calls from Python threads still run;
+  - the first key slot of a weak-key hash table is never collected (CCL GC),
+    so one leaked `py-buffer` or proxy at a time can miss its finalizer;
+  - `ccl-exits-test` checks the CCL internals behind exits; recheck it on
+    each CCL release.
 - One interpreter per image. `stop-python` is final: CPython does not
   re-initialise reliably (extension modules keep state).
 - Python code that catches `lisp.LispUnwind` (a bare `except BaseException`)
@@ -728,15 +745,19 @@ the numpy tests; without it they are skipped. The tests need uv: they build
 two wheels offline and make fresh venvs. CI runs three OSes on 3.14, plus
 Linux × 3.13, 3.14, 3.15, 3.14t, 3.15t, Windows × 3.14t, and Linux on the
 newest SBCL release (`unwind-test` checks the host's internals behind
-non-local exits; its failures name the Lisp version). Tests that need a host
+non-local exits; its failures name the Lisp version). CCL 1.14 runs on Linux
+x86-64 × 3.14, 3.14t and on a self-hosted Mac (arm64) × 3.14; on CCL,
+`ccl-exits-test` guards the exit internals. Run CCL locally with
+`ros -L ccl-bin/1.14 +Q -- <client>/roswell/cl-repo.ros test`. Tests that need a host
 capability skip with a message naming it; `host-test` checks the core has no
 `sb-` symbols and runs a null host (defaults only) next to the real one.
 
 ## OCI
 
-`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.3.0` (provides
+`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.4.0` (provides
 `python-backend-cffi`, `python-backend-cffi/core`, `python-backend-cffi/sbcl`,
-`python-backend-cffi/no-host` and `python-backend-cffi/async`).
+`python-backend-cffi/ccl`, `python-backend-cffi/no-host` and
+`python-backend-cffi/async`).
 
 ## License
 

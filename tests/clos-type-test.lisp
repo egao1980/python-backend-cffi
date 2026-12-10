@@ -234,6 +234,7 @@ def pct_make3(**kw):
 
 (deftest clos-type-threads
   (with-python-test
+   (with-capabilities (:foreign-thread-callbacks)
     (py:py-exec "from concurrent.futures import ThreadPoolExecutor
 from lisp.types import PctPoint
 def pct_threads(n):
@@ -244,7 +245,7 @@ def pct_threads(n):
     with ThreadPoolExecutor(8) as pool:
         return sum(pool.map(work, range(n)))")
     (ok (= (py:py-call "pct_threads" 200) (loop for i from 1 to 200 sum i))
-        "made, written and called from Python threads")))
+        "made, written and called from Python threads"))))
 
 ;;; README example (section "CLOS classes as Python types"), as written.
 (defclass account ()

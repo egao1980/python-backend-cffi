@@ -43,7 +43,7 @@ stale references on this thread's stack)."
       (make-garbage 500)
       (let ((now nil))
         (loop repeat 100
-              do (trivial-garbage:gc :full t)
+              do (full-gc)
                  (sleep 0.02)
                  (py:py-drain-releases)
                  (setf now (probe-refcount))

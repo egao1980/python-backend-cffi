@@ -23,7 +23,7 @@ def pbc_mv_get(mv, i):
   "Collect garbage on both sides until BUFFER's owner count is TARGET. → the count."
   (loop repeat 100
         do (py:py-exec "import gc; gc.collect()")
-           (trivial-garbage:gc :full t)
+           (full-gc)
            (sleep 0.02)
            (py:py-drain-releases)
         until (<= (stack-buffer:buffer-reference-count buffer) target)
@@ -117,21 +117,33 @@ def pbc_mv_get(mv, i):
   (with-python-test
     (define-buffer-helpers)
     (py:py-exec "import sys; pbc_fa = bytearray(16)")
-    (let ((base (refcount-of "pbc_fa")))
-      (bt2:join-thread (bt2:make-thread (lambda () (dotimes (i 20) (py:py-buffer "pbc_fa")) nil)))
+    (let ((base (refcount-of "pbc_fa"))
+          (weak (list)))
+      (bt2:join-thread (bt2:make-thread
+                        (lambda ()
+                          (dotimes (i 20) (push (tg:make-weak-pointer (py:py-buffer "pbc_fa")) weak))
+                          nil)))
       (ok (> (refcount-of "pbc_fa") base) "unreleased views hold the exporter")
       (let ((now nil))
         (handler-bind ((stack-buffer:buffer-leaked #'muffle-warning))
           (loop repeat 100
-                do (trivial-garbage:gc :full t)
+                do (full-gc)
                    (sleep 0.02)
                    (py:py-drain-releases)
                    (setf now (refcount-of "pbc_fa"))
                 until (= now base)))
-        (ok (= now base) "collected views are released through the queue")
-        (ok (equal (py:py-call "pbc_try" (py:py-eval "pbc_extend" :raw t) (py:py-eval "pbc_fa" :raw t) 1)
-                   '("ok" 17))
-            "and the bytearray can resize again")))))
+        (if (and (= now (1+ base))
+                 (let ((pinned (ccl-weak-first-key py::*buffer-info*)))
+                   (and pinned (find pinned weak :key 'tg:weak-pointer-value))))
+            (skip (format nil "~A ~A: 19 of 20 views released; the last one is the first key of a weak table, which its GC never collects (CCL bug)"
+                          (lisp-implementation-type) (lisp-implementation-version)))
+            (progn
+              (ok (= now base)
+                  (format nil "collected views are released through the queue~:[ (~D of 20 views still reachable)~;~]"
+                          (= now base) (count-if 'tg:weak-pointer-value weak)))
+              (ok (equal (py:py-call "pbc_try" (py:py-eval "pbc_extend" :raw t) (py:py-eval "pbc_fa" :raw t) 1)
+                         '("ok" 17))
+                  "and the bytearray can resize again")))))))
 
 (deftest lisp-to-python-buffers
   (with-python-test

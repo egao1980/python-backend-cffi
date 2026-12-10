@@ -158,12 +158,12 @@ def set_bases(cls, bases):
 
 (defun %live-wrapper (object)
   "New reference to OBJECT's live Python-subclass instance, or NIL. Under the GIL."
-  (let ((ref (gethash object *python-wrappers*)))
+  (let ((ref (%weak-gethash object *python-wrappers*)))
     (when ref
       (let ((pointer (with-object-pointer (r ref) (%call r '() '()))))
         (if (cffi:pointer-eq pointer (%py-get-constant-borrowed +py-constant-none+))
             (progn (%py-decref pointer)
-                   (remhash object *python-wrappers*)
+                   (%weak-remhash object *python-wrappers*)
                    nil)
             pointer)))))
 
@@ -221,8 +221,8 @@ def set_bases(cls, bases):
                        (cffi:pointer-eq pointer (python-object-pointer (%built-type export))))
             (let ((ref (%py-weakref-new-ref instance (cffi:null-pointer))))
               (if (cffi:null-pointer-p ref)
-                  (progn (%py-err-clear) (remhash object *python-wrappers*))
-                  (setf (gethash object *python-wrappers*) (wrap-pointer ref)))))
+                  (progn (%py-err-clear) (%weak-remhash object *python-wrappers*))
+                  (setf (%weak-gethash object *python-wrappers*) (wrap-pointer ref)))))
           (%new-reference instance))))))
 
 (defun %type-init (self &rest arguments)

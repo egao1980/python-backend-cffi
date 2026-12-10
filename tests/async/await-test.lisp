@@ -87,6 +87,7 @@ async def pbc_sync_into_lisp(f):
 
 (deftest caller-supplied-loop
   (with-async-test
+   (python-backend-cffi/tests::with-capabilities (:foreign-thread-callbacks)
     (py:py-exec "
 pbc_user_loop = asyncio.new_event_loop()
 def pbc_user_run():
@@ -111,4 +112,4 @@ pbc_user_loop.call_soon_threadsafe(pbc_user_loop.stop)
 pbc_user_thread.join(10)
 pbc_user_loop.close()")
     (ok (signals (pa:use-asyncio-loop (py:py-eval "pbc_user_loop" :raw t)) 'pa:asyncio-loop-error)
-        "a loop that does not run is refused")))
+        "a loop that does not run is refused"))))

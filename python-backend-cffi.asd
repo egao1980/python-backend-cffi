@@ -1,25 +1,28 @@
 (defsystem "python-backend-cffi"
-  :version "0.3.0"
+  :version "0.4.0"
   :description "Embedded CPython for Common Lisp through CFFI, in the venv asdf-python made: 3.13, 3.14, 3.15 and free-threaded builds, no C compiler"
   :author "Nikolai Matiushev"
   :license "MIT"
   ;; The core plus the host for the running Lisp (src/host.lisp). A Lisp with
   ;; no host stops in python-backend-cffi/no-host, before the core loads.
-  :depends-on ((:feature (:not (:and :sbcl (:or :x86-64 :arm64))) "python-backend-cffi/no-host")
+  :depends-on ((:feature (:not (:or (:and :sbcl (:or :x86-64 :arm64))
+                                     (:and :ccl (:or :x86-64 :arm64))))
+                "python-backend-cffi/no-host")
                "python-backend-cffi/core"
-               (:feature (:and :sbcl (:or :x86-64 :arm64)) "python-backend-cffi/sbcl"))
+               (:feature (:and :sbcl (:or :x86-64 :arm64)) "python-backend-cffi/sbcl")
+               (:feature (:and :ccl (:or :x86-64 :arm64)) "python-backend-cffi/ccl"))
   :in-order-to ((test-op (test-op "python-backend-cffi/tests")))
   :properties
   (:cl-repo (:provides ("python-backend-cffi" "python-backend-cffi/core" "python-backend-cffi/sbcl"
-                        "python-backend-cffi/no-host" "python-backend-cffi/async"))))
+                        "python-backend-cffi/ccl" "python-backend-cffi/no-host" "python-backend-cffi/async"))))
 
 (defsystem "python-backend-cffi/core"
-  :version "0.3.0"
+  :version "0.4.0"
   :description "python-backend-cffi without a host: portable code and the host protocol (src/host.lisp)"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "asdf-python" "0.4.1")
-               (:version "cffi" "0.24.1")
+               (:version "cffi" "0.24.1.1")
                (:version "buffer-protocol" "0.2.0")
                "bordeaux-threads"
                "trivial-garbage"
@@ -55,13 +58,22 @@
                (:file "component")))
 
 (defsystem "python-backend-cffi/sbcl"
-  :version "0.3.0"
+  :version "0.4.0"
   :description "The SBCL host of python-backend-cffi (x86-64, arm64)"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("python-backend-cffi/core")
   :pathname "src/hosts"
   :components ((:file "sbcl")))
+
+(defsystem "python-backend-cffi/ccl"
+  :version "0.4.0"
+  :description "The CCL host of python-backend-cffi (Clozure CL 1.14, x86-64, arm64)"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :depends-on ("python-backend-cffi/core")
+  :pathname "src/hosts"
+  :components ((:file "ccl")))
 
 (defsystem "python-backend-cffi/no-host"
   :description "Stops loading python-backend-cffi on a Lisp it has no host for"
@@ -109,6 +121,7 @@
                (:file "callback-test")
                (:file "host-test")
                (:file "unwind-test")
+               (:file "ccl-exits-test")
                (:file "proxy-test")
                (:file "protocol-test")
                (:file "iteration-test")

@@ -13,7 +13,10 @@
   (apply (or (wrapper package name) (error "No wrapper ~A:~A" package name)) arguments))
 
 (defun arglist (package name)
-  (princ-to-string (sb-kernel:%fun-lambda-list (wrapper package name))))
+  (let ((f (wrapper package name)))
+    (princ-to-string #+sbcl (sb-kernel:%fun-lambda-list f)
+                     #+ccl (ccl:arglist f)
+                     #-(or sbcl ccl) (error "no lambda lists on ~A" f))))
 
 (defun wdoc (package name)
   (or (documentation (find-symbol name package) 'function) ""))
@@ -129,7 +132,7 @@
 (defun pbc-fasl-dumps (x) (pbc-fasl-json:dumps x))
 " out))
       ;; Loading twice redefines the file's own DEFUN: SBCL's usual style warning.
-      (handler-bind ((sb-kernel:redefinition-with-defun #'muffle-warning)
+      (handler-bind (#+sbcl (sb-kernel:redefinition-with-defun #'muffle-warning)
                      (warning (lambda (w) (push w warnings) (muffle-warning w))))
         (setf fasl (compile-file source :output-file (merge-pathnames "wrappers.fasl" dir) :verbose nil :print nil))
         (load fasl)

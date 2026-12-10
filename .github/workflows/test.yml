@@ -77,3 +77,69 @@ jobs:
         PYTHON_BACKEND_CFFI_PYTHON=3.14
         PYTHON_BACKEND_CFFI_NUMPY=1
         UV_PYTHON_PREFERENCE=only-managed
+
+  # CCL on Linux x86-64 (src/hosts/ccl.lisp): real float traps, the x86-64
+  # exit path, Python-thread callbacks.
+  ccl-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.14", "3.14t"]
+    uses: egao1980/cl-repository/.github/workflows/test-system-impl.yml@main
+    with:
+      lisp: ccl-bin
+      lisp-version: "1.14"
+      uv: "true"
+      client-tree: install
+      env: |
+        PYTHON_BACKEND_CFFI_PYTHON=${{ matrix.python }}
+        PYTHON_BACKEND_CFFI_NUMPY=1
+        UV_PYTHON_PREFERENCE=only-managed
+
+  # macOS: self-hosted first (cl-repository#253). The CCL leg runs only on the
+  # self-hosted Mac: native arm64 CCL 1.14 there. Hosted macOS gets an x86-64
+  # CCL that cannot load uv's arm64 libpython, so without the Mac it is skipped.
+  route:
+    runs-on: ubuntu-latest
+    outputs:
+      self-hosted: ${{ steps.mac.outputs.self-hosted }}
+      map: ${{ steps.mac.outputs.map }}
+    steps:
+      - id: mac
+        uses: egao1980/cl-repository/.github/actions/macos-runner@main
+        with:
+          mode: ${{ vars.SELF_HOSTED_MACOS }}
+
+  ccl-macos:
+    needs: route
+    if: needs.route.outputs.self-hosted == 'true'
+    runs-on: ${{ fromJSON(needs.route.outputs.map)['macos-latest'] }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      packages: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Named with its version: the self-hosted Mac shares Roswell's config
+      # (cl-repository#316); never ros install / ros use there.
+      CL_REPOSITORY_LISP: ccl-bin/1.14
+      CL_REPO_CLIENT_TREE: install
+      PYTHON_BACKEND_CFFI_PYTHON: "3.14"
+      PYTHON_BACKEND_CFFI_NUMPY: "1"
+      UV_PYTHON_PREFERENCE: only-managed
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: egao1980/cl-repository/.github/actions/setup-lisp@main
+        with:
+          lisp: ${{ env.CL_REPOSITORY_LISP }}
+      - name: Test in CCL
+        run: |
+          set -euo pipefail
+          : "${CL_REPOSITORY_DEST:?}"
+          client="${CL_REPOSITORY_CLIENT_DIR:-$(ls -d "$CL_REPOSITORY_DEST"/cl-oci-*/ | sort -V | tail -1)}"
+          ros -L "$CL_REPOSITORY_LISP" -e '(format t "~&lisp ~A ~A~%" (lisp-implementation-type) (lisp-implementation-version))' -q
+          ros -L "$CL_REPOSITORY_LISP" +Q -- "${client%/}/roswell/cl-repo.ros" test </dev/null

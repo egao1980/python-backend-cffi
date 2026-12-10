@@ -73,11 +73,26 @@ def pbc_swallow(f):
         "Lisp → Python → Lisp → Python → Lisp")
     (ok t)))
 
+(defun zero-double ()
+  "0d0, out of the compiler's sight."
+  (declare (notinline identity))
+  (identity 0d0))
+
+(defun lisp-traps-division-by-zero-p ()
+  "True when plain Lisp code (no Python) traps (/ 1d0 0d0). CCL on arm64 has no
+float traps at all. The quotient is used: CCL drops a division whose value is
+unused, so it would never trap."
+  (handler-case (not (plusp (/ 1d0 (zero-double))))
+    (division-by-zero () t)))
+
 (deftest float-traps-in-callbacks
   (with-python-test
     (define-callback-helpers)
-    (ok (signals (py:py-call "pbc_apply" (lambda (x) (/ 1d0 x)) 0d0) 'division-by-zero)
-        "Lisp float traps apply in a callback")
+    (if (lisp-traps-division-by-zero-p)
+        (ok (signals (py:py-call "pbc_apply" (lambda (x) (/ 1d0 x)) 0d0) 'division-by-zero)
+            "Lisp float traps apply in a callback")
+        (skip (format nil "~A ~A has no float traps: (/ 1d0 0d0) is ~A in Lisp too"
+                      (lisp-implementation-type) (machine-type) (/ 1d0 (zero-double)))))
     (ok (eql (py:py-eval "float('inf') > 0") t) "Python still computes with traps masked")))
 
 (deftest callbacks-from-python-threads
@@ -102,6 +117,30 @@ def pbc_swallow(f):
                  'pbc-error)
         "an error in a worker thread reaches the Lisp caller")
     (ok (eql (py:py-eval "3") 3)))))
+
+;;; Many Python threads entering Lisp for the first time at once (CCL 1.14
+;;; died here on 3.15t: the foreign-thread start waited on a lock with no
+;;; process yet, src/hosts/ccl.lisp).
+(deftest first-callbacks-from-many-threads-at-once
+  (with-python-test
+    (with-capabilities (:foreign-thread-callbacks)
+      (py:py-exec "import threading
+def pbc_burst(f, n):
+    gate = threading.Barrier(n)
+    out = [None] * n
+    def run(k):
+        gate.wait()
+        out[k] = f(k)
+    ts = [threading.Thread(target=run, args=(k,)) for k in range(n)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    return out")
+      (let ((bad 0))
+        (dotimes (round 10)
+          (unless (equal (py:py-call "pbc_burst" (lambda (k) (+ k 1)) 32)
+                         (loop for k from 1 to 32 collect k))
+            (incf bad)))
+        (ok (zerop bad) (format nil "10 bursts of 32 new threads behind a barrier (~D wrong)" bad))))))
 
 (deftest callback-errors
   (with-python-test
