@@ -80,14 +80,6 @@ unreliable, see STOP-PYTHON).")
   (:documentation "A PYTHON-OBJECT used after PY-RELEASE.")
   (:report "The Python object was released (PY-RELEASE)."))
 
-(define-condition lisp-value-not-convertible (python-backend-error)
-  ((value :initarg :value :reader lisp-value-not-convertible-value))
-  (:documentation "No Python counterpart for a Lisp value.")
-  (:report (lambda (c s)
-             (format s "No Python value for ~S (~S)."
-                     (lisp-value-not-convertible-value c)
-                     (type-of (lisp-value-not-convertible-value c))))))
-
 (define-condition odd-keyword-arguments (python-backend-error program-error)
   ((arguments :initarg :arguments :reader odd-keyword-arguments-arguments))
   (:documentation "Keyword arguments to PY-CALL / PY-METHOD without a value.")

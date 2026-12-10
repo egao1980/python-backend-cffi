@@ -1,3 +1,8 @@
+;;; SBCL internals (stack bounds, non-local exits) on x86-64 and arm64 only.
+#-(and sbcl (or x86-64 arm64))
+(error "python-backend-cffi needs SBCL on x86-64 or arm64; this is ~A ~A."
+       (lisp-implementation-type) (machine-type))
+
 (defpackage #:python-backend-cffi
   (:use #:cl)
   (:local-nicknames (#:ap #:asdf-python))
@@ -110,8 +115,6 @@
    #:python-running-elsewhere-wanted
    #:python-object-released
    #:odd-keyword-arguments
-   #:lisp-value-not-convertible
-   #:lisp-value-not-convertible-value
    #:lisp-exit-lost
    #:lisp-exit-lost-exit
    #:python-buffer-error
@@ -134,7 +137,6 @@
    #:python-name-to-lisp
    #:call-when-python-runs
    #:install-python-package
-   #:retry
    #:py-make-class
    #:define-python-class
    #:find-python-class
