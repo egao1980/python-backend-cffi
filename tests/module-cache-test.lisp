@@ -164,6 +164,16 @@ sys.modules['pbc_cache_dyn'] = pbc_cache_dyn")
     (declare (ignore err))
     (values out code)))
 
+(defun child-failure-excerpt (output)
+  "The part of a failed child's OUTPUT that says why: from the first
+\"Unhandled\" / \"debugger invoked\" / \"Error\" line, else the tail."
+  (let ((at (let ((found (remove nil (mapcar (lambda (marker) (search marker output))
+                                             '("Unhandled" "debugger invoked" "Error")))))
+              (and found (reduce #'min found)))))
+    (if at
+        (subseq output at (min (length output) (+ at 2000)))
+        (subseq output (max 0 (- (length output) 2000))))))
+
 (defun child-result (output)
   "The form after the PBC-CHILD-RESULT marker in OUTPUT, or NIL."
   (let ((at (search "PBC-CHILD-RESULT " output)))
@@ -217,7 +227,7 @@ sys.modules['pbc_cache_dyn'] = pbc_cache_dyn")
           (ok (and (eql code 0) result)
               (format nil "the new process ran (exit ~A)~@[: ~A~]" code
                       (and (not (and (eql code 0) result))
-                           (subseq output (max 0 (- (length output) 3000))))))
+                           (child-failure-excerpt output))))
           (when result
             (destructuring-bind (third stats &optional import live cached stats2) result
               (ok (eql third 4) "the cached wrapper works there")
