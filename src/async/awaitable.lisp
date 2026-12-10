@@ -15,25 +15,6 @@
 Python side cancels the call (task.cancel(), wait_for timing out). The body
 checks it (EVENT-PROTOCOL:CHECK-CANCEL); nothing interrupts it.")
 
-(defvar *async-executor* nil
-  "Executor for PY-ASYNC-FUNCTION bodies. NIL: a thread pool of
-*ASYNC-WORKERS*, made on first use and shut down by STOP-PYTHON.")
-
-(defvar *async-workers* 16)
-(defvar *own-executor* nil)
-
-(defun %executor ()
-  (or *async-executor*
-      (bt2:with-recursive-lock-held (*async-lock*)
-        (or *own-executor*
-            (setf *own-executor* (ex:make-thread-pool :workers *async-workers*
-                                                      :name "python-async"))))))
-
-(defun %shutdown-executor ()
-  (let ((pool (bt2:with-recursive-lock-held (*async-lock*) (shiftf *own-executor* nil))))
-    (when pool
-      (ex:executor-shutdown pool :wait nil :cancel-futures t))))
-
 (defun %exception-for (condition)
   "The Python exception (a PYTHON-OBJECT) standing for CONDITION, or NIL for a cancel."
   (let ((py:*convert* nil))
@@ -144,11 +125,11 @@ drops a body that has not started; a running body is not interrupted."
                    (job nil)
                    (cf (%lisp-future
                         (lambda ()
-                          (when job (ex:future-cancel job))
+                          (when job (funcall job))
                           (%cancel-token token loop backend
                                          (%cancelled-condition "cancelled from Python"))))))
-              (setf job (ex:executor-submit (or executor (%executor))
-                                            (lambda () (%run-body function arguments cf token))))
+              (setf job (%submit (or executor (%executor))
+                                 (lambda () (%run-body function arguments cf token))))
               cf))))
     (let ((py:*convert* nil))
       (py:py-funcall (%helper "async_function")
