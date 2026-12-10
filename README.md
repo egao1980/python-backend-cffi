@@ -4,8 +4,9 @@ Embedded CPython for Common Lisp, through CFFI only: no C compiler, no
 `python3-config`, no shim. The interpreter comes from the venv
 [asdf-python](https://github.com/egao1980/asdf-python) made. Status: alpha:
 calls into Python, Python calling Lisp (callbacks, proxies), the object
-protocol, iteration, context managers, zero-copy arrays and asyncio (system
-`python-backend-cffi/async`). Module wrappers come next. SBCL only (x86-64, arm64).
+protocol, iteration, context managers, zero-copy arrays, asyncio (system
+`python-backend-cffi/async`), modules as Lisp packages and Python classes
+written in Lisp. SBCL only (x86-64, arm64).
 
 ```lisp
 (defsystem "music-analysis"
@@ -38,7 +39,8 @@ CPython inside the Lisp image, in that venv. `analysis.lisp` (with
 `t` = free-threaded build (mixin `free-threaded`). Other versions signal
 `unsupported-python-version`. libpython is found from the venv's python
 (`sysconfig`: `LIBDIR` + `INSTSONAME`, macOS framework builds, Windows
-`python3XY.dll`). uv-managed Pythons ship it; on Debian/Ubuntu system Python
+`python3XY.dll`), asked of asdf-python's `venv-python-info` (`:libpython`),
+with our own probe as the fallback when that has no answer. uv-managed Pythons ship it; on Debian/Ubuntu system Python
 needs `libpython3.x`. To pin one: `ASDF_PYTHON=3.14t` with uv, and
 `UV_PYTHON_PREFERENCE=only-managed` to keep uv off system Pythons.
 
@@ -207,6 +209,121 @@ Lifetimes:
 | `python-buffer-movable` | `py-memoryview` of a `:lisp` buffer | `copy-buffer`: export a `:static` copy |
 | `python-buffer-shape-mismatch` | `:shape` does not hold the elements | |
 
+## Modules as packages
+
+```lisp
+(py:define-python-module "math" :package "PY-MATH" :functions ("sqrt"))
+(py-math:sqrt 16)                                ; → 4.0d0
+(py-math:pi)                                     ; → 3.141592653589793d0, read live
+(py:define-python-module "json" :package "PY-JSON")
+(py-json:dumps table :sort-keys t :indent 2)     ; arglist (obj &rest kw &key skipkeys … sort-keys …)
+(py:define-python-module "numpy" :package "NP" :submodules ("linalg"))
+(np:linspace 0 1 :num 5)  (np.linalg:norm v)
+```
+
+`(define-python-module module &key package only except prefix reload submodules functions)`
+(options literal, not evaluated):
+
+| Option | Does |
+| --- | --- |
+| `:package` | Lisp package (default: the module upcased, `"os.path"` → `OS.PATH`); made when missing, using no other package; symbols exported |
+| `:only`, `:except` | Python names to keep / drop. Default: `__all__`, else names without a leading `_`; submodules and imported modules are left out |
+| `:prefix` | Put before every Lisp name |
+| `:submodules` | Names (`("linalg")`), or `t` for every public submodule, one level; each in `PACKAGE.SUB`. Not recursive |
+| `:reload` | `importlib.reload` before introspection |
+| `:functions` | Python names declared up front: symbols and working stubs exist from load time on |
+
+What gets defined:
+
+| Python | Lisp |
+| --- | --- |
+| function | a function, arglist from `inspect.signature`; docstring = signature + `__doc__` |
+| class | a constructor function (arglist from the class's signature) |
+| anything else (constants, objects) | an accessor of no arguments, reading the attribute on each call |
+| `async def` | a function returning a coroutine: `(py-async:py-await (my-mod:fetch …))`; docstring says so |
+
+Names are kebab-case: `zip_longest` → `zip-longest`, `JSONDecoder` →
+`json-decoder`, `getLogger` → `get-logger`. Two Python names with one
+kebab name: the second keeps its exact name (`|Counter|`).
+
+Arglists:
+
+| Python parameter | Lisp |
+| --- | --- |
+| positional, no default | required |
+| default (positional or keyword), keyword-only | `&key` (`(count :start 5)`, not `(count 5)`) |
+| positional-only with default (`f(a, b=2, /)`) | `&optional` |
+| `**kwargs` | `&allow-other-keys` |
+| `*args`, or `&optional` and `&key` together, or no signature (many builtins) | `(required… &rest args)`, read as `py-call` reads arguments |
+
+Keywords go back by their Python names (`:max-items` → `maxItems`). Wrappers
+are compiled at definition (numpy: ~480 wrappers in 0.8 s, 1.9 s on
+free-threaded builds).
+
+When introspection runs. The expansion holds only the options, so a fasl
+never carries one machine's module contents. It is an `eval-when`
+(compile, load, execute) call that makes the package and the `:functions`
+stubs, then defines the wrappers from the live module when Python runs:
+right away if it runs (at load, or at compile time in the compiling image),
+else at `start-python` (`call-when-python-runs`). So a fasl loads in a fresh
+image with or without Python running. The trade-off: a caller compiled
+before introspection can only name the `:functions` symbols (the reader
+needs them); other names exist once Python started. List the names you call
+from compiled code in `:functions`; they work even before introspection
+(they look the attribute up at call time) and get their exact arglist once
+it ran. Loading the same fasl again redefines without warnings.
+
+A module that does not import signals `python-module-not-found` (slots
+`module`, `venv`, `cause`). Restarts: `install-python-package` (optional
+requirement, default the top-level module name; installs through
+asdf-python into the running venv, then imports again), `retry`,
+`continue` (skip the definition).
+
+`(call-when-python-runs key function)` is the hook underneath: FUNCTION runs
+now if Python runs, else at `start-python`; KEY replaces an earlier entry.
+
+## Python classes from Lisp
+
+```lisp
+(py:define-python-class bag ("collections.abc.Sized")
+  (:doc "A bag of items.")
+  (__init__ (self &rest items) (setf (py:py-attr self "items") items))
+  (__len__ (self) (py:py-length (py:py-attr self "items" :raw t)))
+  (add (self x) (py:py-method (py:py-attr self "items" :raw t) "append" x) self)
+  (:property size (self) (py:py-length self)))
+
+(py:define-python-class counted-bag (bag)
+  (add (self x)
+    (py:py-method (py:py-super 'counted-bag self) "add" x)))
+
+(py:py-length (bag 1 2 3))                        ; → 3; BAG is the constructor
+(py:py-make-class "Square" '("Shape")             ; the functional form
+  :methods (list (list "area" (lambda (self) (expt (py:py-attr self "side") 2)))))
+```
+
+| Function | Does |
+| --- | --- |
+| `(py-make-class name bases &key methods attributes doc metaclass module)` | A class by `types.new_class`, so the bases' metaclass applies (`abc.ABC`). Bases: Python names, class objects, `define-python-class` names; none = `object`. `methods`: `((name callable &key kind setter) …)`; `attributes`: plist or alist; `module`: `__module__` (`"__main__"`) |
+| `(define-python-class name (bases…) items…)` | Sugar: the class `MyName` (or `(:name "…")`) and the constructor function `name`. Items: `(method (self …) body…)`, `(:static / :class / :abstract / :property method (…) body…)`, `(:value method form)`, `(:attribute name form)`, `(:doc …)`, `(:module …)`, `(:metaclass form)`. Made when Python runs, as for modules |
+| `(find-python-class name)` | The class object of a `define-python-class` |
+| `(py-super class self)` | `super(class, self)`; zero-argument `super()` cannot work (no `__class__` cell) |
+
+- Methods are Python functions calling the Lisp function, so they bind:
+  `self` comes first, as a `python-object`; keywords as for `py-function`.
+  Method names: a string, or a symbol (`get-name` → `get_name`, `__len__`).
+- Kinds: `:method` (default), `:static`, `:class` (gets the class first),
+  `:property` (getter; `:setter`), `:abstract` (`abc.abstractmethod`).
+- Dunder methods work (`__len__`, `__iter__`, `__call__`, `__eq__`,
+  `__enter__` / `__exit__`, …). `__init__`'s value is dropped; NIL from
+  `__eq__`, the other comparisons, `__bool__` and `__contains__` is `False`.
+  `__iter__` must return an iterator (`(py:py-call "iter" …)`, `py-generator`).
+- An `async def` method: put a `py-async:py-async-function` result in
+  `methods` (or `(:value name …)`); it binds the same way.
+- Instances are ordinary Python objects: Python code calls their methods,
+  `isinstance` works, they round-trip as the same object. Abstract base
+  classes from Python can be implemented in Lisp; one with a missing
+  abstract method fails to instantiate, as in Python.
+
 ## Python calls Lisp
 
 ```lisp
@@ -242,8 +359,9 @@ restarted on the Lisp side (SBCL internals; see `src/unwind.lisp`), so no Lisp
 unwind ever crosses C frames.
 
 The module `lisp` is importable inside the interpreter:
-`lisp.eval("(+ 1 2)")`, `lisp.function("cl:list")`,
-`lisp.symbol_value("*print-base*")` (names read in `CL-USER`),
+`lisp.eval("(+ 1 2)")`, `lisp.function("cl:list")` (also `"(setf foo)"`),
+`lisp.symbol_value("*print-base*")`; names are read in the `package=`
+argument, else in `*lisp-module-package*` (`"CL-USER"`);
 `lisp.LispError`, `lisp.LispUnwind`, `lisp.Object`, `lisp.Function`,
 `lisp.Iterator`, `lisp.Buffer`.
 
@@ -273,6 +391,7 @@ core system has no event-loop dependency.
 | coroutine, `Task`, asyncio / concurrent `Future`, `__await__` | all accepted by both |
 | a Lisp promise or executor future, awaited in Python | passed as an argument it converts to `lisp.Promise` (awaitable on any loop); `(py-awaitable x &key loop backend token)` |
 | `async def` implemented in Lisp | `(py-async-function fn &key name doc executor loop backend)`: a coroutine function; `fn` runs on an executor thread |
+| a named `async def` from Lisp | `(define-python-async-function (name &key python-name module) lambda-list body…)`: a Lisp function, and `module.python_name` (default `__main__`) as its coroutine function, installed when Python runs (now or at `start-python`) |
 | `task.cancel()` from Lisp | `(cancel-promise p)`: the coroutine sees `CancelledError` |
 | `task.cancel()` / `wait_for` timeout in Python | the Lisp promise is rejected with `python-task-cancelled`, its token cancelled; in a Lisp async function `*cancel-token*` is cancelled |
 | `asyncio.wait_for(aw, s)` from Lisp | `:timeout s` → `await-timeout`; the task is cancelled |
@@ -350,6 +469,8 @@ free-threaded builds calls run in parallel.
 | `python-buffer-*` | zero-copy arrays, see above | `copy-buffer`, `use-octets` |
 | `lisp-exit-lost` | a `lisp.LispUnwind` raised again after its target is gone | |
 | `python-task-cancelled`, `py-await-on-loop-thread`, `asyncio-loop-error` | async, see above | |
+| `python-module-not-found` | `define-python-module`: the module does not import | `install-python-package`, `retry`, `continue` |
+| `python-class-undefined` | `find-python-class` before the class was made | |
 
 All are `python-backend-error`. One interpreter per image. CPython does not
 re-initialise reliably (extension modules keep state), so treat
@@ -369,9 +490,10 @@ it loads `event-backend-libuv` for the gather / task group tests), then the
 final `stop-python` test (package `python-backend-cffi/tests/final`). Every async wait has
 a timeout, so a deadlock fails instead of hanging.
 `PYTHON_BACKEND_CFFI_NUMPY=1` installs numpy (binary wheel) into the test venv
-for the numpy test; without it that test is skipped (CI sets it). It
-needs uv: it builds a wheel offline and installs it into a fresh venv through
-a fixture system. CI runs three OSes on 3.14 plus Linux × 3.13, 3.14, 3.15,
+for the numpy tests; without it they are skipped (CI sets it). It
+needs uv: it builds two wheels offline (`pyb-demo`, installed; `pyb-extra`,
+installed by the missing-module test through the restart) and makes a fresh
+venv through a fixture system. CI runs three OSes on 3.14 plus Linux × 3.13, 3.14, 3.15,
 3.14t, 3.15t, all uv-managed.
 
 ## License

@@ -150,3 +150,25 @@ Python never gets its address. Restart: COPY-BUFFER (export a :STATIC copy).")
   (:report (lambda (c s)
              (format s "Shape ~S does not hold ~D elements."
                      (python-buffer-shape-mismatch-shape c) (python-buffer-shape-mismatch-length c)))))
+
+(define-condition python-module-not-found (python-backend-error)
+  ((module :initarg :module :reader python-module-not-found-module)
+   (venv :initarg :venv :initform nil :reader python-module-not-found-venv
+         :documentation "The running interpreter's venv, when known.")
+   (cause :initarg :cause :initform nil :reader python-module-not-found-cause
+          :documentation "The PYTHON-ERROR (ModuleNotFoundError)."))
+  (:documentation "DEFINE-PYTHON-MODULE: the module does not import. Restarts:
+INSTALL-PYTHON-PACKAGE (&optional requirement; through asdf-python into the
+venv), RETRY, CONTINUE (skip the definition).")
+  (:report (lambda (c s)
+             (format s "Python module ~A is not installed~@[ in ~A~]. Restarts: ~
+INSTALL-PYTHON-PACKAGE (asdf-python), RETRY, CONTINUE."
+                     (python-module-not-found-module c)
+                     (let ((v (python-module-not-found-venv c))) (and v (uiop:native-namestring v)))))))
+
+(define-condition python-class-undefined (python-backend-error)
+  ((name :initarg :name :reader python-class-undefined-name))
+  (:documentation "FIND-PYTHON-CLASS: no DEFINE-PYTHON-CLASS class of that name in this interpreter.")
+  (:report (lambda (c s)
+             (format s "No Python class ~S was made in this interpreter (DEFINE-PYTHON-CLASS)."
+                     (python-class-undefined-name c)))))

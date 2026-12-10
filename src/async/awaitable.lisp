@@ -155,3 +155,31 @@ drops a body that has not started; a running body is not interrupted."
                      (py:py-function start :name "start")
                      (or name (py::%default-function-name function))
                      (or doc (documentation function 'function))))))
+
+;;; DEFINE-PYTHON-ASYNC-FUNCTION: a Lisp function, installed as a Python
+;;; coroutine function whenever Python runs (at load if it runs, else at
+;;; START-PYTHON).
+
+(defmacro define-python-async-function (name-and-options lambda-list &body body)
+  "Define the Lisp function NAME and install it in Python as the coroutine
+function MODULE.PYTHON-NAME (a PY-ASYNC-FUNCTION: the body runs on an
+executor). NAME-AND-OPTIONS: NAME or (NAME &key python-name module), default
+python-name from NAME (fetch-page → fetch_page), module \"__main__\". The
+Python side is made when Python runs: now if it runs, else at START-PYTHON;
+it calls NAME's current definition."
+  (destructuring-bind (name &key python-name (module "__main__"))
+      (if (consp name-and-options) name-and-options (list name-and-options))
+    (let ((python-name (or python-name (substitute #\_ #\- (string-downcase (symbol-name name))))))
+      `(progn
+         (defun ,name ,lambda-list ,@body)
+         (py:call-when-python-runs
+          '(:python-async-function ,module ,python-name)
+          (lambda () (%install-async-function ',name ,python-name ,module)))
+         ',name))))
+
+(defun %install-async-function (name python-name module)
+  (let ((function (py-async-function (lambda (&rest arguments) (apply name arguments))
+                                     :name python-name
+                                     :doc (documentation name 'function)))
+        (target (let ((py:*convert* nil)) (py:py-import module))))
+    (setf (py:py-attr target python-name) function)))

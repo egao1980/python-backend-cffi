@@ -26,8 +26,7 @@
 
 (defun %start (dir)
   (ap:ensure-venv dir)
-  (let* ((python (ap:venv-python dir))
-         (info (python-build-info python))
+  (let* ((info (venv-build-info dir))
          ;; Unsupported versions stop here, before libpython loads.
          (class (runtime-class-for (getf info :version-list) (getf info :free-threaded)))
          (library (find-libpython info)))
@@ -51,6 +50,7 @@
                  :message (format nil "sys.prefix is ~A, not the venv ~A"
                                   prefix (uiop:native-namestring dir)))))
       (%install-lisp-module)
+      (%run-python-initializers)
       runtime)))
 
 (defun %module-dict-unchecked (name)
@@ -89,6 +89,37 @@ The GIL is released on return: any Lisp thread may call Python."
             :report "Initialise Python again anyway (unreliable)."
             nil)))
       (%start dir))))
+
+;;; Definitions that need a running Python (module wrappers, classes, async
+;;; functions): run now when it runs, else at START-PYTHON, in registration
+;;; order. A key registered again replaces its entry (reloading a fasl).
+
+(defvar *python-initializers* '() "((key . function) …), oldest first.")
+(defvar *initializers-lock* (bt2:make-recursive-lock :name "python initializers"))
+
+(defun %run-initializer (key function)
+  (restart-case (funcall function)
+    (continue ()
+      :report (lambda (s) (format s "Skip ~S." key))
+      nil)))
+
+(defun call-when-python-runs (key function)
+  "Call FUNCTION (no arguments) now if Python runs, and again whenever it
+starts (a saved image started again). KEY (EQUAL) names the
+definition: registering it again replaces the earlier one. A failing call
+offers CONTINUE (skip it). → FUNCTION's value when called now, else NIL."
+  (bt2:with-recursive-lock-held (*initializers-lock*)
+    (let ((entry (assoc key *python-initializers* :test #'equal)))
+      (if entry
+          (setf (cdr entry) function)
+          (setf *python-initializers* (append *python-initializers* (list (cons key function)))))))
+  (when (python-running-p)
+    (%run-initializer key function)))
+
+(defun %run-python-initializers ()
+  (dolist (entry (bt2:with-recursive-lock-held (*initializers-lock*)
+                   (copy-list *python-initializers*)))
+    (%run-initializer (car entry) (cdr entry))))
 
 (defvar *stop-python-hooks* '()
   "Functions of no arguments STOP-PYTHON calls first, while the interpreter

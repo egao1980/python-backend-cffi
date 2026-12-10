@@ -1,9 +1,8 @@
 (in-package #:python-backend-cffi)
 
-;;; Find libpython from the venv's interpreter: one subprocess, key<TAB>value
-;;; lines (the asdf-python format; no JSON parser needed).
-;;; Switch point: asdf-python 0.4.0's VENV-PYTHON-INFO gains :LIBPYTHON /
-;;; :FREE-THREADED; PYTHON-BUILD-INFO is the only caller to change.
+;;; Find libpython from the venv's interpreter. First asdf-python's
+;;; VENV-PYTHON-INFO (:LIBPYTHON, cached per venv); when that has no answer,
+;;; our own sysconfig probe (PYTHON-BUILD-INFO: more candidates, LIBPL too).
 
 (defparameter *build-info-script* "
 import os, sys, sysconfig
@@ -81,6 +80,28 @@ None: NO-SHARED-LIBPYTHON."
               when (uiop:file-exists-p path)
                 return path)
         (error 'no-shared-libpython :python (getf info :executable) :tried tried))))
+
+;; ASDF-PYTHON:VENV-PYTHON-INFO → our plist.
+(defun %venv-info-plist (info)
+  (let ((version (getf info :version)))
+    (list :version version
+          :version-list (and version (mapcar #'parse-integer (uiop:split-string version :separator ".")))
+          :free-threaded (and (getf info :free-threaded) t)
+          :executable (getf info :executable)
+          :prefix (getf info :prefix)
+          :base-prefix (getf info :base-prefix)
+          :libraries (and (getf info :libpython) (list (getf info :libpython))))))
+
+(defun venv-build-info (venv)
+  "PYTHON-BUILD-INFO's plist for VENV (a directory) from asdf-python's
+VENV-PYTHON-INFO. No :LIBPYTHON there: our own probe of the venv's python."
+  (let ((info (handler-case (ap:venv-python-info venv)
+                (ap:asdf-python-error (e)
+                  (error 'python-not-found :python (uiop:native-namestring (ap:venv-python venv))
+                                           :reason (princ-to-string e))))))
+    (if (getf info :libpython)
+        (%venv-info-plist info)
+        (python-build-info (ap:venv-python venv)))))
 
 ;;; One libpython per image: it can't be unloaded.
 (defvar *library* nil "Native namestring of the loaded libpython, or NIL.")

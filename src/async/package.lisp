@@ -17,6 +17,7 @@
    ;; Lisp → Python
    #:py-awaitable
    #:py-async-function
+   #:define-python-async-function
    #:*cancel-token*
    #:*async-executor*
    ;; iteration, context managers

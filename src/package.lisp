@@ -32,6 +32,7 @@
    #:runtime-class-for
    ;; libpython
    #:python-build-info
+   #:venv-build-info
    #:find-libpython
    ;; calls
    #:py-eval
@@ -128,6 +129,23 @@
    #:python-error-message
    #:python-error-traceback
    #:python-error-exception
+   ;; modules and classes (P5)
+   #:define-python-module
+   #:python-name-to-lisp
+   #:call-when-python-runs
+   #:install-python-package
+   #:retry
+   #:py-make-class
+   #:define-python-class
+   #:find-python-class
+   #:py-super
+   #:python-module-not-found
+   #:python-module-not-found-module
+   #:python-module-not-found-venv
+   #:python-module-not-found-cause
+   #:python-class-undefined
+   #:python-class-undefined-name
+   #:*lisp-module-package*
    ;; component
    #:cffi-python
    #:cffi-python-from
