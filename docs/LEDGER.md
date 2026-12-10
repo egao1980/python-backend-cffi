@@ -620,6 +620,23 @@ cl-repository#398.
 - #8: CI leg `newest-sbcl`: the newest `roswell/sbcl_bin` release, looked up per run (2.6.11
   today), installed on the VM (`ci-image: ""`: ci-base carries the pinned 2.6.7). Green on
   2.6.11 x86-64; local 2.6.11 arm64 green too.
+- #18: module cache. Measured first: numpy's `describe` is ~14 ms; compiling its ~480 wrappers
+  is ~0.25 s. So the cache holds the compiled wrappers: one fasl per package, options, module
+  files and versions (`__version__`, dist version, mtimes and sizes of the module's files),
+  Python build, library and SBCL version, in `<venv>/.asdf-python/python-backend-cffi/modules/`
+  (no venv: the user cache dir). Fasls of user code still carry no module contents.
+- The cache fasl's first form checks the key; a stale, corrupt or unreadable file is deleted and
+  introspection runs live, then writes a new one. `:reload` skips it, and so does a module with
+  no file that is not built in (made at run time). Off: `*module-cache*` nil or `:cache nil`;
+  `*module-cache*` may also name a directory. The key holds every spec key, so async wrappers
+  (`:coroutine-result`, `:timeout`) cache too.
+- numpy, Apple M-series, 3.14 and 3.14t alike: live 0.25–0.30 s; cache miss (live + write)
+  0.32 s; new process from the cache 0.01 s. Fasl ~1.5 MB. CI (new process, live → cache):
+  Linux 3.14 0.92 → 0.01 s, Linux 3.14t 0.96 → 0.01 s, Windows 3.14 0.72 → 0.02 s,
+  Windows 3.14t 1.28 → 0.03 s, macOS 0.30 → 0.01 s.
+- Tests (tests/module-cache-test.lisp, counters in `py::*module-cache-stats*`): hit, miss,
+  changed module, corrupt file, both off switches, another directory, and a new SBCL process
+  (same ASDF source registry and output translations as the test image) that loads the cache.
 
 ## ASYNC lane: growing pool, async module wrappers (2026-12-10)
 
