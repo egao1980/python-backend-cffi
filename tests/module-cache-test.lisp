@@ -93,6 +93,29 @@ def second(x):
                  '(:miss 0 :hit 0))
           ":cache nil: no cache")
       (ok (null (cache-files "PBC-CACHE-OFF2")))
+      ;; A module made at run time has nothing to check a cache against.
+      (py:py-exec "import sys, types
+pbc_cache_dyn = types.ModuleType('pbc_cache_dyn')
+exec('def dyn(x):\\n    return x + 1', pbc_cache_dyn.__dict__)
+sys.modules['pbc_cache_dyn'] = pbc_cache_dyn")
+      (ok (equal (counting (:miss :hit) (py:define-python-module "pbc_cache_dyn" :package "PBC-CACHE-DYN"))
+                 '(:miss 0 :hit 0))
+          "a module with no file: not cached")
+      (ok (eql (wcall "PBC-CACHE-DYN" "DYN" 1) 2))
+      ;; Async-aware wrappers (spec keys of the async system) go through the cache too.
+      (write-cache-module dir "async def later(x):
+    return x * 10
+" "pbc_cache_async")
+      (ok (equal (counting (:miss :hit :write-failed)
+                   (py-async:define-python-async-module "pbc_cache_async" :package "PBC-CACHE-ASYNC" :timeout 5))
+                 '(:miss 1 :hit 0 :write-failed 0))
+          "async module: cache written")
+      (ok (equal (counting (:miss :hit)
+                   (py-async:define-python-async-module "pbc_cache_async" :package "PBC-CACHE-ASYNC" :timeout 5))
+                 '(:miss 0 :hit 1))
+          "async module: from the cache")
+      (ok (eql (wcall "PBC-CACHE-ASYNC" "LATER" 4) 40) "the cached wrapper awaits")
+      (ok (search "awaits it" (wdoc "PBC-CACHE-ASYNC" "LATER")))
       ;; Another directory.
       (let ((other (merge-pathnames "cache/" dir)))
         (let ((py:*module-cache* other))

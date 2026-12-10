@@ -68,9 +68,14 @@ def submodules(module):
 
 def fingerprint(module):
     '''What a cached introspection of module depends on, as a string: name,
-    versions, its files' mtimes and sizes, the interpreter.'''
+    versions, its files' mtimes and sizes, the interpreter. None for a module
+    with no file that is not built in (made at run time): not cached.'''
     import os, sys, sysconfig
     name = module.__name__
+    origin = getattr(getattr(module, '__spec__', None), 'origin', None)
+    if not (isinstance(getattr(module, '__file__', None), str)
+            or name in sys.builtin_module_names or origin in ('built-in', 'frozen')):
+        return None
     top = sys.modules.get(name.partition('.')[0], module)
     version = getattr(module, '__version__', None) or getattr(top, '__version__', None)
     try:
@@ -526,11 +531,13 @@ turns it off for one module.")
 
 (defun %module-cache-file (binding module)
   "(path . key) of BINDING's cache fasl, or NIL when the cache is off or the
-module cannot be fingerprinted."
+module cannot be fingerprinted (no file, not built in)."
   (let ((dir (%module-cache-directory)))
     (when dir
       (handler-case
           (let* ((options (%binding-options binding))
+                 (fingerprint (or (py-funcall (%interop "fingerprint") module)
+                                  (return-from %module-cache-file nil)))
                  (key (with-standard-io-syntax
                         (let ((*print-readably* nil)) ; plain "…" for base strings too
                          (prin1-to-string
@@ -542,7 +549,7 @@ module cannot be fingerprinted."
                                ;; Every option but these shapes the wrappers.
                                (loop for (k v) on options by #'cddr
                                      unless (member k '(:cache :reload)) append (list k v))
-                               (py-funcall (%interop "fingerprint") module))))))
+                               fingerprint)))))
                  (digest (py-funcall (%interop "cache_digest") key)))
             (cons (merge-pathnames
                    (make-pathname :name (format nil "~A@~A" (%file-safe (%binding-package binding)) digest)

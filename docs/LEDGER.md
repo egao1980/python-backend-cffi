@@ -626,8 +626,10 @@ cl-repository#398.
   Python build, library and SBCL version, in `<venv>/.asdf-python/python-backend-cffi/modules/`
   (no venv: the user cache dir). Fasls of user code still carry no module contents.
 - The cache fasl's first form checks the key; a stale, corrupt or unreadable file is deleted and
-  introspection runs live, then writes a new one. `:reload` skips it. Off: `*module-cache*` nil
-  or `:cache nil`; `*module-cache*` may also name a directory.
+  introspection runs live, then writes a new one. `:reload` skips it, and so does a module with
+  no file that is not built in (made at run time). Off: `*module-cache*` nil or `:cache nil`;
+  `*module-cache*` may also name a directory. The key holds every spec key, so async wrappers
+  (`:coroutine-result`, `:timeout`) cache too.
 - numpy, Apple M-series, 3.14 and 3.14t alike: live 0.25–0.30 s; cache miss (live + write)
   0.32 s; new process from the cache 0.01 s. Fasl ~1.5 MB. CI (new process, live → cache):
   Linux 3.14 0.92 → 0.01 s, Linux 3.14t 0.96 → 0.01 s, Windows 3.14 0.72 → 0.02 s,

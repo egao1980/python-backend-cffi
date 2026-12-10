@@ -496,7 +496,8 @@ Module cache: the compiled wrappers go into a cache fasl under the venv's
 module version and files (mtimes, sizes), Python build, library and SBCL
 version. Later starts load it after a key check; a stale or unreadable file
 means live introspection, silently, and a new file. `*module-cache*`: `t`
-(default), a directory, or `nil` (off). `:reload` never uses it. numpy on
+(default), a directory, or `nil` (off). `:reload` never uses it, nor does a
+module made at run time (no file, not built in). numpy on
 3.14 and 3.14t (Apple M-series): wrapping ~0.25–0.30 s live, ~0.01 s from
 the cache, ~0.07 s extra the first time (writes ~1.5 MB). GitHub runners:
 Linux 0.7–1.0 s live → 0.01 s; Windows 0.5–1.3 s live → 0.02–0.03 s.
