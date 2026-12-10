@@ -182,3 +182,97 @@ Open: #6, #7, #8; from P1: #3, #4.
   (stack bounds for 3.14+). Python-made threads already have theirs.
 - Tests: helpers `define-callback-helpers` / `define-proxy-helpers`; keep
   `threads-test` (`stop-python-is-final`) last in the .asd.
+
+## P3: object model and zero-copy buffers (2026-12-10)
+
+PR #10. Done:
+
+- Object protocol (`src/protocol.lisp`): `py-funcall`, `py-apply` (list + plist / hash
+  table kwargs), `py-item` + setf, `py-delete-item`, `py-length`, `py-contains`,
+  `py-str`, `py-repr`, `py-hash`, `py-true-p`, `py-isinstance`, `py-type`, `py-dir`,
+  `py-equal`, `py-compare` (one function, `:< :<= := :/= :> :>=`), `py-operator`
+  (operator module) + `py+ py- py* py/ py// py% py** py-neg py-abs`. Subject = designator
+  (as `py-attr`; non-strings are converted, so `%object-ref` now accepts any value);
+  operands are values. `print-object` = repr cut at `*python-print-length*`, `?` on failure.
+- Iteration: `py-iterator` (closure, `:close`), `do-python`. Early exit calls `close()`
+  when the iterator has one (deterministic, PEP 533 style), then releases.
+- Lisp → Python iteration: `lisp.Iterator` (subtype of lisp.Object, tp_iter /
+  tp_iternext). Proxies iterate lazily (lists / vectors in place; hash tables: keys taken
+  at iter(), converted lazily, size change → RuntimeError). `py-generator fn`. #6 closed.
+- `with-python-context` / `call-with-python-context`: __exit__ with (None × 3), the
+  Python exception, `lisp.LispError(condition)`, or `lisp.LispUnwind`; a true result
+  suppresses errors (form → NIL), never non-local exits.
+- Buffers (`src/buffers.lisp`): `py-buffer` (PyObject_GetBuffer, `py-buffer` cstruct,
+  PyBUF_RECORDS_RO [+ WRITABLE]) → `stack-buffer:wrap-foreign`; shape / strides / format
+  in a weak side table (`py-buffer-shape` / `-strides` / `-format`). Release:
+  PyBuffer_Release under the GIL; on SBCL's finalizer thread queued (the release queue
+  now takes functions too). `py-memoryview` → `lisp.Buffer` exporter (bf_getbuffer /
+  bf_releasebuffer type slots) holding its own `buffer-slice`; freed by
+  `%handle-released` when the exporter dies. Conditions `python-buffer-not-contiguous`
+  (restart `copy-buffer`), `python-buffer-format-unsupported` (`use-octets`),
+  `python-buffer-movable` (`copy-buffer`), `python-buffer-shape-mismatch`.
+- Tests: `protocol-test`, `iteration-test`, `context-test`, `buffer-test` (stdlib +
+  numpy). 424 assertions per run.
+
+Evidence, local (macOS arm64, SBCL 2.6.11, one process each, sequential,
+`PYTHON_BACKEND_CFFI_NUMPY=1`, numpy 2.5.5):
+
+```
+3.13:  All 1 test passed, 424 assertions; Python 3.13.18 (PYTHON-3.13)
+3.14:  All 1 test passed, 424 assertions; Python 3.14.10 (PYTHON-3.14)
+3.15:  All 1 test passed, 424 assertions; Python 3.15.2 (PYTHON-3.15)
+3.14t: All 1 test passed, 424 assertions; Python 3.14.10 (PYTHON-3.14T)
+3.15t: All 1 test passed, 424 assertions; Python 3.15.2 (PYTHON-3.15T)
+```
+
+CI, PR #10 head 2365036, run 48460399313, all 8 legs green, 424 assertions each,
+numpy test run on every leg (none skipped):
+
+```
+ubuntu   3.13 / 3.14 / 3.15 / 3.14t / 3.15t
+ubuntu   3.14 (three-OS leg)
+macOS    3.14 (self-hosted arm64)
+windows  3.14
+```
+
+First run 48459961777: every test passed; Windows failed in the final cleanup (numpy's
+.pyd stays locked after finalize, so the venv can't be deleted). Cleanup now reports
+instead of failing.
+
+Deviations from the plan:
+
+- Shape / strides are not slots of the stack buffer (buffer-protocol has none): a weak
+  side table keyed by the buffer, read with `py-buffer-shape` / `-strides`. No
+  buffer-protocol change was needed.
+- `:lisp` buffers are refused (restart `copy-buffer`); no pinned dynamic-extent export
+  (#11: a consumer can outlive the extent).
+- Context managers: an error calls __exit__ when it leaves the body's handlers, before
+  outer handlers (Python order, and suppression works under `handler-case`, Rove, …).
+  A restart resuming the body afterwards leaves the context exited. Handler is on
+  `error`, not `serious-condition`.
+- `do-python` closes generators on early exit (Python's `for` does not); a kept-open
+  generator needs `py-iterator` without `:close`.
+- numpy is not in the fixture (the fixture venv installs offline). The numpy test
+  installs it with `uv pip --only-binary` when `PYTHON_BACKEND_CFFI_NUMPY=1` (CI sets
+  it; ~1 s locally, wheels exist for all five versions and three OSes), else skips.
+
+Open: #11 (new); from P2: #7, #8; from P1: #3, #4.
+
+## What P4 needs to know
+
+- Calls: `py-apply` / `py-funcall` are the spread forms; `%call-designator` takes a
+  keyword plist whose keys may be strings (`%keyword-name`).
+- `%object-ref` accepts any designator (string = name, else converted).
+- Iteration: `lisp.Iterator` wraps a step function `(values item more-p)` with a
+  `user-p` flag (GIL released). An async iterator needs `am_anext` / `am_aiter` slots:
+  add them as a new subtype in `%make-proxy-types`, same pattern.
+- `call-with-python-context` is the template for `with-python-async-context`
+  (`__aenter__` / `__aexit__` awaited instead of called); `%exit-arguments` builds the
+  (type, value, traceback) triple for LispError / LispUnwind / python-error.
+- Release queue items may be functions (run under the GIL by `%drain-releases`);
+  `%finalizer-thread-p` tells when not to call Python.
+- `%handle-released` (generic) runs when a handle's last proxy dies, from tp_dealloc:
+  no Python calls there except nested `with-python` (GIL held).
+- Rove keeps the values of forms inside `ok`: Python objects made only for a check hold
+  references until the run ends. Bind and `py-release` them in lifetime tests.
+- `PYTHON_BACKEND_CFFI_NUMPY=1` is set on every CI leg.
