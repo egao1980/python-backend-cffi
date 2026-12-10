@@ -363,10 +363,10 @@ PYTHON_BACKEND_CFFI_PYTHON=3.14t UV_PYTHON_PREFERENCE=only-managed cl-repo test
 ```
 
 The suite starts Python once per process, so run it once per version. One
-`test-op` runs, in this order and in one process: the core suite, the async
-suite (`python-backend-cffi/async/tests`, which also loads
-`event-backend-libuv` for the gather / task group tests), then
-`python-backend-cffi/tests/final` (`stop-python`, final). Every async wait has
+test system, `python-backend-cffi/tests`, runs in file order in one process:
+the core suite, the async suite (package `python-backend-cffi/async/tests`;
+it loads `event-backend-libuv` for the gather / task group tests), then the
+final `stop-python` test (package `python-backend-cffi/tests/final`). Every async wait has
 a timeout, so a deadlock fails instead of hanging.
 `PYTHON_BACKEND_CFFI_NUMPY=1` installs numpy (binary wheel) into the test venv
 for the numpy test; without it that test is skipped (CI sets it). It

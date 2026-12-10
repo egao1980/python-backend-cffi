@@ -33,17 +33,7 @@
                (:file "buffers")
                (:file "lisp-module")
                (:file "component"))
-  ;; One interpreter per process: core, async, then the final stop, in order.
-  :in-order-to ((test-op (load-op "python-backend-cffi/tests"
-                                  "python-backend-cffi/async/tests"
-                                  "python-backend-cffi/tests/final")))
-  :perform (test-op (o c)
-             (let ((results (mapcar (lambda (s) (symbol-call :rove :run s))
-                                    '("python-backend-cffi/tests"
-                                      "python-backend-cffi/async/tests"
-                                      "python-backend-cffi/tests/final"))))
-               (unless (every #'identity results)
-                 (error "Tests failed: ~A" (component-name c))))))
+  :in-order-to ((test-op (test-op "python-backend-cffi/tests"))))
 
 (defsystem "python-backend-cffi/async"
   :description "asyncio <-> stack promises (event-protocol) for python-backend-cffi"
@@ -63,10 +53,15 @@
                (:file "promise")
                (:file "awaitable")
                (:file "iteration"))
-  :in-order-to ((test-op (test-op "python-backend-cffi"))))
+  :in-order-to ((test-op (test-op "python-backend-cffi/tests"))))
 
 (defsystem "python-backend-cffi/tests"
-  :depends-on ("python-backend-cffi" "buffer-protocol" "cffi" "rove" "bordeaux-threads" "trivial-garbage" "float-features")
+  ;; One interpreter per process, so one system, run in file order: the core
+  ;; suite, the async suite (own package), then the final stop-python.
+  :depends-on ("python-backend-cffi" "python-backend-cffi/async"
+               "buffer-protocol" "cffi" "rove" "bordeaux-threads" "trivial-garbage" "float-features"
+               "event-protocol" "event-protocol/promises" "cl-stack-executors"
+               "event-backend-libuv" "blackbird")
   :pathname "tests"
   :serial t
   :components ((:file "package")
@@ -80,24 +75,17 @@
                (:file "iteration-test")
                (:file "context-test")
                (:file "buffer-test")
-               (:file "threads-test")))
-
-(defsystem "python-backend-cffi/async/tests"
-  :depends-on ("python-backend-cffi/tests" "python-backend-cffi/async"
-               "event-protocol" "event-protocol/promises" "cl-stack-executors"
-               "event-backend-libuv" "blackbird" "rove" "bordeaux-threads")
-  :pathname "tests/async"
-  :serial t
-  :components ((:file "package")
-               (:file "await-test")
-               (:file "awaitable-test")
-               (:file "cancel-test")
-               (:file "iteration-test")
-               (:file "stack-test")
-               (:file "echo-test")))
-
-;;; Last: stops the interpreter (final), checks the asyncio loop stopped first.
-(defsystem "python-backend-cffi/tests/final"
-  :depends-on ("python-backend-cffi/async/tests")
-  :pathname "tests"
-  :components ((:file "final-test")))
+               (:file "threads-test")
+               (:module "async"
+                :serial t
+                :components ((:file "package")
+                             (:file "await-test")
+                             (:file "awaitable-test")
+                             (:file "cancel-test")
+                             (:file "iteration-test")
+                             (:file "stack-test")
+                             (:file "echo-test")))
+               (:file "final-test"))
+  :perform (test-op (o c)
+             (unless (symbol-call :rove :run c)
+               (error "Tests failed: ~A" (component-name c)))))

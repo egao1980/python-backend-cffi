@@ -5,7 +5,7 @@
   (:import-from #:python-backend-cffi/tests #:with-python-test #:cleanup))
 (in-package #:python-backend-cffi/tests/final)
 
-;;; Last of the run: the interpreter is final once stopped. STOP-PYTHON stops
+;;; Last file of the test system: the interpreter is final once stopped. STOP-PYTHON stops
 ;;; the asyncio loop first: pending tasks are cancelled, the thread joined.
 (deftest stop-python-is-final
   (with-python-test
