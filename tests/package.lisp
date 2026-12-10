@@ -1,0 +1,89 @@
+(defpackage #:python-backend-cffi/tests
+  (:use #:cl #:rove)
+  (:local-nicknames (#:py #:python-backend-cffi) (#:ap #:asdf-python)))
+(in-package #:python-backend-cffi/tests)
+
+;;; One interpreter per run: the first test that needs Python starts it, in a
+;;; fresh venv, through the fixture system's :cffi-python component.
+;;; PYTHON_BACKEND_CFFI_PYTHON (e.g. "3.14t") picks the interpreter: it goes to
+;;; asdf-python as *PYTHON*, i.e. uv's --python. Unset: uv's choice.
+
+(defparameter *fixture-dir*
+  (asdf:system-relative-pathname "python-backend-cffi" "tests/fixture/"))
+
+(defun requested-python ()
+  (let ((v (uiop:getenv "PYTHON_BACKEND_CFFI_PYTHON")))
+    (and v (plusp (length v)) v)))
+
+(defun fixture-system (name)
+  (or (asdf:find-system name nil)
+      (progn (asdf:load-asd (merge-pathnames "python-backend-cffi-fixture.asd" *fixture-dir*))
+             (asdf:find-system name))))
+
+(defun fresh-directory (tag)
+  (let ((d (merge-pathnames
+            (format nil "python-backend-cffi-test-~A-~36R/" tag
+                    (random (expt 36 8) (make-random-state t)))
+            (uiop:ensure-directory-pathname (uiop:temporary-directory)))))
+    (ensure-directories-exist d)
+    d))
+
+(defun skip-reason ()
+  (unless (ap:find-executable "uv") "no uv on this host"))
+
+(defun make-wheelhouse (dir)
+  (uiop:run-program (list "uv" "run" "--no-project" "-q" "python"
+                          (uiop:native-namestring (merge-pathnames "make_wheel.py" *fixture-dir*))
+                          (uiop:native-namestring dir) "pyb-demo" "0.1")
+                    :output nil :error-output :output)
+  dir)
+
+(defvar *venv-root* nil "Venv root of this run.")
+(defvar *start-error* nil "Why Python did not start, once tried.")
+
+(defun cleanup ()
+  "Delete this run's venvs (after STOP-PYTHON)."
+  (when *venv-root*
+    (uiop:delete-directory-tree *venv-root* :validate t :if-does-not-exist :ignore)))
+
+(defun %start-for-tests ()
+  (setf *venv-root* (fresh-directory "venvs"))
+  (let ((wheels (make-wheelhouse (ensure-directories-exist (merge-pathnames "wheels/" *venv-root*)))))
+    ;; Global for the run: later tests make more venvs under the root.
+    (setf ap:*venv-root* (merge-pathnames "v/" *venv-root*)
+          ap:*venv* nil
+          ap:*python* (requested-python)
+          ap:*installer* :uv
+          ap:*install-policy* :install
+          ap:*install-args* (list "--no-index" "--find-links" (uiop:native-namestring wheels))
+          ap:*verbose* nil)
+    (fixture-system "python-backend-cffi-fixture")
+    (asdf:load-system "python-backend-cffi-fixture")
+    (format t "~&;; Python ~A (~A) from ~A~%" (py:python-version)
+            (class-name (class-of (py:current-runtime)))
+            (py:runtime-library (py:current-runtime)))))
+
+(defun ensure-python ()
+  "Start Python once per run. → :RUNNING, or (:SKIP reason), or (:FAILED reason)."
+  (cond ((py:python-running-p) :running)
+        (*start-error* (list :failed *start-error*))
+        ((skip-reason) (list :skip (skip-reason)))
+        (t
+         ;; The first test sees the error itself; later ones fail with its text.
+         (handler-bind ((error (lambda (c)
+                                 (setf *start-error* (format nil "Python did not start: ~A" c)))))
+           (%start-for-tests))
+         :running)))
+
+(defmacro with-python-test (&body body)
+  "BODY with Python running; else a skip (no uv) or a failure."
+  (let ((state (gensym)))
+    `(let ((,state (ensure-python)))
+       (case (if (consp ,state) (first ,state) ,state)
+         (:running ,@body)
+         (:skip (skip (second ,state)))
+         (t (fail (second ,state)))))))
+
+(defun same-file-p (a b)
+  (equal (uiop:truename* (uiop:parse-native-namestring a))
+         (uiop:truename* (uiop:parse-native-namestring b))))

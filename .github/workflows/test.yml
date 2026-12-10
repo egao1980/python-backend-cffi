@@ -1,0 +1,29 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  # Three OSes, uv's default Python.
+  test:
+    uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
+    with:
+      uv: "true"
+
+  # Every supported Python on Linux, one process per version.
+  versions:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.14", "3.15", "3.14t", "3.15t"]
+    uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
+    with:
+      uv: "true"
+      os-json: '["ubuntu-latest"]'
+      env: |
+        PYTHON_BACKEND_CFFI_PYTHON=${{ matrix.python }}
+        UV_PYTHON_PREFERENCE=only-managed

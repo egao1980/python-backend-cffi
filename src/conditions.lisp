@@ -1,0 +1,107 @@
+(in-package #:python-backend-cffi)
+
+(define-condition python-backend-error (error) ()
+  (:documentation "Root of this library's errors."))
+
+(define-condition python-not-found (python-backend-error)
+  ((python :initarg :python :reader python-not-found-python)
+   (reason :initarg :reason :initform nil :reader python-not-found-reason))
+  (:documentation "The venv's interpreter is missing or does not run.")
+  (:report (lambda (c s)
+             (format s "Python ~A could not be run~@[: ~A~]."
+                     (python-not-found-python c) (python-not-found-reason c)))))
+
+(define-condition no-shared-libpython (python-backend-error)
+  ((python :initarg :python :reader no-shared-libpython-python)
+   (tried :initarg :tried :initform nil :reader no-shared-libpython-tried))
+  (:documentation "The interpreter has no shared libpython to embed.")
+  (:report (lambda (c s)
+             (format s "~A has no shared libpython (looked for: ~{~A~^, ~}). ~
+Embedding needs one: a uv-managed Python has it (ASDF-PYTHON:*PYTHON* \"3.14\", ~
+UV_PYTHON_PREFERENCE=only-managed); on Debian/Ubuntu install libpython3.x."
+                     (no-shared-libpython-python c)
+                     (or (no-shared-libpython-tried c) '("nothing"))))))
+
+(define-condition unsupported-python-version (python-backend-error)
+  ((version :initarg :version :reader unsupported-python-version-version)
+   (supported :initarg :supported :reader unsupported-python-version-supported))
+  (:documentation "No runtime class for this Python version / build.")
+  (:report (lambda (c s)
+             (format s "Python ~A is not supported. Supported: ~{~A~^, ~}."
+                     (unsupported-python-version-version c)
+                     (unsupported-python-version-supported c)))))
+
+(define-condition python-library-mismatch (python-backend-error)
+  ((library :initarg :library :reader python-library-mismatch-library)
+   (expected :initarg :expected :reader python-library-mismatch-expected)
+   (found :initarg :found :reader python-library-mismatch-found))
+  (:documentation "libpython's Py_GetVersion disagrees with the venv's sysconfig.")
+  (:report (lambda (c s)
+             (format s "libpython ~A reports ~S; the venv's interpreter is ~A."
+                     (python-library-mismatch-library c)
+                     (python-library-mismatch-found c)
+                     (python-library-mismatch-expected c)))))
+
+(define-condition python-init-failed (python-backend-error)
+  ((message :initarg :message :reader python-init-failed-message))
+  (:documentation "The interpreter did not start, or not in the venv.")
+  (:report (lambda (c s)
+             (format s "Python did not start: ~A" (python-init-failed-message c)))))
+
+(define-condition python-symbol-missing (python-backend-error)
+  ((name :initarg :name :reader python-symbol-missing-name))
+  (:documentation "A C API symbol is not in the loaded libpython.")
+  (:report (lambda (c s)
+             (format s "libpython has no symbol ~A." (python-symbol-missing-name c)))))
+
+(define-condition python-not-running (python-backend-error) ()
+  (:documentation "A call into Python while no interpreter runs.")
+  (:report "Python is not running: call START-PYTHON, or load a system with a :cffi-python component."))
+
+(define-condition python-finalized (python-backend-error) ()
+  (:documentation "START-PYTHON after STOP-PYTHON. Restart: CONTINUE (initialise again anyway).")
+  (:report "Python was stopped in this image. CPython does not re-initialise reliably (extension modules keep state). Restart: CONTINUE."))
+
+(define-condition python-running-elsewhere (python-backend-error)
+  ((running :initarg :running :reader python-running-elsewhere-running
+            :documentation "Venv directory of the running interpreter.")
+   (wanted :initarg :wanted :reader python-running-elsewhere-wanted
+           :documentation "Venv directory asked for."))
+  (:documentation "One interpreter per image, and it runs from another venv.
+Restarts: CONTINUE (keep it), RESTART-PYTHON (stop it, start the wanted one;
+unreliable, see STOP-PYTHON).")
+  (:report (lambda (c s)
+             (format s "Python runs from ~A, not ~A. Restarts: CONTINUE, RESTART-PYTHON."
+                     (uiop:native-namestring (python-running-elsewhere-running c))
+                     (uiop:native-namestring (python-running-elsewhere-wanted c))))))
+
+(define-condition python-object-released (python-backend-error)
+  ((object :initarg :object :reader python-object-released-object))
+  (:documentation "A PYTHON-OBJECT used after PY-RELEASE.")
+  (:report "The Python object was released (PY-RELEASE)."))
+
+(define-condition lisp-value-not-convertible (python-backend-error)
+  ((value :initarg :value :reader lisp-value-not-convertible-value))
+  (:documentation "No Python counterpart for a Lisp value.")
+  (:report (lambda (c s)
+             (format s "No Python value for ~S (~S)."
+                     (lisp-value-not-convertible-value c)
+                     (type-of (lisp-value-not-convertible-value c))))))
+
+(define-condition odd-keyword-arguments (python-backend-error program-error)
+  ((arguments :initarg :arguments :reader odd-keyword-arguments-arguments))
+  (:documentation "Keyword arguments to PY-CALL / PY-METHOD without a value.")
+  (:report (lambda (c s)
+             (format s "Keyword arguments need a value each: ~S" (odd-keyword-arguments-arguments c)))))
+
+(define-condition python-error (python-backend-error)
+  ((type-name :initarg :type-name :reader python-error-type-name
+              :documentation "Exception class, qualified unless builtin: \"ValueError\".")
+   (message :initarg :message :reader python-error-message :documentation "str(exception).")
+   (traceback :initarg :traceback :initform nil :reader python-error-traceback
+              :documentation "traceback.format_exception text.")
+   (exception :initarg :exception :initform nil :reader python-error-exception
+              :documentation "The exception, a PYTHON-OBJECT."))
+  (:documentation "A Python exception raised by a call from Lisp.")
+  (:report (lambda (c s)
+             (format s "Python ~A: ~A" (python-error-type-name c) (python-error-message c)))))

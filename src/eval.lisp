@@ -1,0 +1,264 @@
+(in-package #:python-backend-cffi)
+
+;;; Lifecycle
+
+(defvar *lifecycle-lock* (bt2:make-recursive-lock :name "python lifecycle"))
+
+;; Module dicts, kept for the life of the interpreter (strong references).
+(defvar *main-dict* nil "__main__.__dict__.")
+(defvar *builtins-dict* nil "builtins.__dict__.")
+
+(defun %same-directory-p (a b)
+  (flet ((key (x)
+           (let ((p (uiop:ensure-directory-pathname
+                     (if (pathnamep x) x (uiop:parse-native-namestring x)))))
+             (uiop:native-namestring (or (uiop:truename* p) p)))))
+    (string= (key a) (key b))))
+
+(defun %module-dict (name)
+  "Strong reference to module NAME's dict. Under the GIL."
+  (let ((module (%check-new (%py-import-import-module name))))
+    (unwind-protect
+         (let ((dict (%py-module-get-dict module)))
+           (%py-incref dict)
+           dict)
+      (%py-decref module))))
+
+(defun %start (dir)
+  (ap:ensure-venv dir)
+  (let* ((python (ap:venv-python dir))
+         (info (python-build-info python))
+         ;; Unsupported versions stop here, before libpython loads.
+         (class (runtime-class-for (getf info :version-list) (getf info :free-threaded)))
+         (library (find-libpython info)))
+    (declare (ignore class))
+    (load-libpython library)
+    (let ((runtime (detect-runtime info library dir)))
+      (with-float-traps-masked
+        (initialize-interpreter runtime)
+        ;; GIL held here.
+        (setf *main-dict* (%module-dict-unchecked "__main__")
+              *builtins-dict* (%module-dict-unchecked "builtins"))
+        (setf (runtime-main-thread-state runtime) (%py-eval-save-thread)))
+      (setf (runtime-state runtime) :running
+            *runtime* runtime)
+      (let ((prefix (py-eval "__import__('sys').prefix")))
+        (setf (runtime-prefix runtime) prefix)
+        (unless (%same-directory-p prefix dir)
+          (error 'python-init-failed
+                 :message (format nil "sys.prefix is ~A, not the venv ~A"
+                                  prefix (uiop:native-namestring dir)))))
+      runtime)))
+
+(defun %module-dict-unchecked (name)
+  "Before WITH-PYTHON can run: the module dict, or PYTHON-INIT-FAILED."
+  (let ((result (catch '%python-failure (%module-dict name))))
+    (if (typep result 'condition)
+        (error 'python-init-failed
+               :message (format nil "import ~A: ~A" name result))
+        result)))
+
+(defun start-python (&optional venv)
+  "Start CPython in VENV, an asdf-python designator (a name under the venv
+root, a path, NIL for the default); the venv is created when missing.
+→ the runtime (a PYTHON-RUNTIME subclass picked by the detector).
+Running already in VENV: returns that runtime. In another venv:
+PYTHON-RUNNING-ELSEWHERE. After STOP-PYTHON: PYTHON-FINALIZED.
+The GIL is released on return: any Lisp thread may call Python."
+  (let ((dir (ap:venv-directory venv)))
+    (bt2:with-recursive-lock-held (*lifecycle-lock*)
+      (let ((running (current-runtime)))
+        (cond ((null running))
+              ((%same-directory-p (runtime-venv running) dir)
+               (return-from start-python running))
+              (t
+               (restart-case (error 'python-running-elsewhere
+                                    :running (runtime-venv running) :wanted dir)
+                 (continue ()
+                   :report "Keep the running Python."
+                   (return-from start-python running))
+                 (restart-python ()
+                   :report "Stop the running Python and start the wanted venv (unreliable: see STOP-PYTHON)."
+                   (stop-python))))))
+      (when (and *runtime* (eq (runtime-state *runtime*) :finalized))
+        (restart-case (error 'python-finalized)
+          (continue ()
+            :report "Initialise Python again anyway (unreliable)."
+            nil)))
+      (%start dir))))
+
+(defun stop-python ()
+  "Finalize the interpreter. → T if one ran. Final for practical purposes:
+CPython does not re-initialise reliably (extension modules such as numpy keep
+state), so START-PYTHON afterwards signals PYTHON-FINALIZED. Wrappers made
+before are stale."
+  (bt2:with-recursive-lock-held (*lifecycle-lock*)
+    (let ((runtime (current-runtime)))
+      (when runtime
+        (with-float-traps-masked
+          (%py-gilstate-ensure)
+          (%drain-releases)
+          (dolist (dict (list *main-dict* *builtins-dict*))
+            (when dict (%py-decref dict)))
+          (setf *main-dict* nil *builtins-dict* nil)
+          (finalize-interpreter runtime))
+        (setf (runtime-state runtime) :finalized)
+        (bt2:with-lock-held (*release-lock*)
+          (setf *release-queue* '()))
+        t))))
+
+(defun python-version ()
+  "Version of the running Python, \"3.14.10\", or NIL."
+  (let ((runtime (current-runtime)))
+    (and runtime (runtime-version runtime))))
+
+(defun free-threaded-p ()
+  "True when the running Python is a free-threaded (no-GIL) build."
+  (typep (current-runtime) 'free-threaded))
+
+;;; Names: "len", "math.sqrt", "os.path.join", "my_global.attr"
+
+(defun %dict-ref (dict key)
+  "New reference to DICT[KEY], or NIL."
+  (cffi:with-foreign-object (result :pointer)
+    (if (plusp (%check-status (%py-dict-get-item-string-ref dict key result)))
+        (cffi:mem-ref result :pointer)
+        nil)))
+
+(defun %getattr-or-submodule (object prefix part)
+  "New reference to OBJECT.PART; when missing, import PREFIX.PART."
+  (let ((attr (%py-object-get-attr-string object part)))
+    (cond ((not (cffi:null-pointer-p attr)) attr)
+          ((= 1 (%py-err-exception-matches
+                 (cffi:mem-ref (%py-exc-attribute-error-cell) :pointer)))
+           (%py-err-clear)
+           (%check-new (%py-import-import-module (format nil "~A.~A" prefix part))))
+          (t (%raise-python-error)))))
+
+(defun %resolve-name (name)
+  "New reference to the object NAME designates: a __main__ global, a builtin
+or a module, then attributes / submodules after each dot."
+  (let* ((parts (uiop:split-string name :separator "."))
+         (head (first parts))
+         (object (or (%dict-ref *main-dict* head)
+                     (%dict-ref *builtins-dict* head)
+                     (%check-new (%py-import-import-module head))))
+         (prefix head))
+    (dolist (part (rest parts) object)
+      (let ((next (unwind-protect (%getattr-or-submodule object prefix part)
+                    (%py-decref object))))
+        (setf object next
+              prefix (format nil "~A.~A" prefix part))))))
+
+(defun %object-ref (designator)
+  "New reference for DESIGNATOR: a PYTHON-OBJECT, or a name string."
+  (etypecase designator
+    (python-object (lisp-to-python designator))
+    (string (%resolve-name designator))))
+
+;;; Calls
+
+(defun %keyword-name (keyword)
+  (substitute #\_ #\- (string-downcase (symbol-name keyword))))
+
+(defun %split-arguments (arguments)
+  "→ positional list, keyword plist. Keywords start at the first keyword
+symbol other than :NONE :TRUE :FALSE."
+  (let ((start (position-if (lambda (x)
+                              (and (keywordp x) (not (member x '(:none :true :false)))))
+                            arguments)))
+    (if start
+        (let ((keywords (subseq arguments start)))
+          (when (oddp (length keywords))
+            (error 'odd-keyword-arguments :arguments keywords))
+          (values (subseq arguments 0 start) keywords))
+        (values arguments '()))))
+
+(defun %call (function positional keywords)
+  "FUNCTION(*POSITIONAL, **KEYWORDS) → new reference. FUNCTION borrowed."
+  (let ((args (lisp-to-python (coerce positional 'vector)))
+        (kwargs (cffi:null-pointer)))
+    (unwind-protect
+         (progn
+           (when keywords
+             (let ((table (make-hash-table :test 'equal)))
+               (loop for (k v) on keywords by #'cddr
+                     do (setf (gethash (%keyword-name k) table) v))
+               (setf kwargs (lisp-to-python table))))
+           (%check-new (%py-object-call function args kwargs)))
+      (%py-decref args)
+      (unless (cffi:null-pointer-p kwargs)
+        (%py-decref kwargs)))))
+
+(defun %call-designator (designator positional keywords)
+  (let ((function (%object-ref designator)))
+    (unwind-protect (%call function positional keywords)
+      (%py-decref function))))
+
+(defun %code-pointer (code start globals locals)
+  (let ((compiled (%check-new (%py-compile-string code "<lisp>" start))))
+    (unwind-protect
+         (let ((g (if globals (python-object-pointer globals) *main-dict*)))
+           (%check-new (%py-eval-eval-code compiled g
+                                           (if locals (python-object-pointer locals) g))))
+      (%py-decref compiled)
+      (%keep-alive globals)
+      (%keep-alive locals))))
+
+(defun py-eval (code &key globals locals (raw (not *convert*)))
+  "Value of the Python expression CODE. GLOBALS / LOCALS: dict PYTHON-OBJECTs
+(default: __main__'s). RAW: a PYTHON-OBJECT, not a Lisp value."
+  (with-python
+    (%consume (%code-pointer code +py-eval-input+ globals locals) (not raw))))
+
+(defun py-exec (code &key globals locals)
+  "Run the Python statements CODE (default namespace: __main__). → NIL."
+  (with-python
+    (%py-decref (%code-pointer code +py-file-input+ globals locals))
+    nil))
+
+(defun py-import (name)
+  "Import module NAME (dotted: the submodule). → a PYTHON-OBJECT."
+  (with-python
+    (wrap-pointer (%check-new (%py-import-import-module name)))))
+
+(defun py-call (callable &rest arguments)
+  "Call CALLABLE (a PYTHON-OBJECT, or a name: \"len\", \"math.sqrt\", a
+__main__ global) with ARGUMENTS: positional values, then keyword arguments as
+:NAME value (:max-size → max_size). :NONE :TRUE :FALSE stay positional.
+*CONVERT* NIL: the result as a PYTHON-OBJECT."
+  (multiple-value-bind (positional keywords) (%split-arguments arguments)
+    (let ((convert *convert*))
+      (with-python
+        (%consume (%call-designator callable positional keywords) convert)))))
+
+(defun py-method (object name &rest arguments)
+  "Call method NAME of OBJECT (a PYTHON-OBJECT or a name) with ARGUMENTS, as PY-CALL."
+  (multiple-value-bind (positional keywords) (%split-arguments arguments)
+    (let ((convert *convert*))
+      (with-python
+        (let ((target (%object-ref object)))
+          (unwind-protect
+               (let ((method (%check-new (%py-object-get-attr-string target name))))
+                 (unwind-protect (%consume (%call method positional keywords) convert)
+                   (%py-decref method)))
+            (%py-decref target)))))))
+
+(defun py-attr (object name &key (raw (not *convert*)))
+  "Attribute NAME of OBJECT (a PYTHON-OBJECT or a name). RAW: a PYTHON-OBJECT."
+  (with-python
+    (let ((target (%object-ref object)))
+      (unwind-protect
+           (%consume (%check-new (%py-object-get-attr-string target name)) (not raw))
+        (%py-decref target)))))
+
+(defun (setf py-attr) (value object name)
+  "Set attribute NAME of OBJECT to VALUE (converted). → VALUE."
+  (with-python
+    (let ((target (%object-ref object)))
+      (unwind-protect
+           (let ((item (lisp-to-python value)))
+             (unwind-protect (%check-status (%py-object-set-attr-string target name item))
+               (%py-decref item)))
+        (%py-decref target))))
+  value)

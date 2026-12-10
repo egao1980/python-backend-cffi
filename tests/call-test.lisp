@@ -1,0 +1,72 @@
+(in-package #:python-backend-cffi/tests)
+
+(deftest eval-exec-call
+  (with-python-test
+    (ok (null (py:py-exec "def pbc_add(a, b=10):
+    return a + b
+class PbcBox:
+    def __init__(self, v):
+        self.v = v
+    def twice(self, k=1):
+        return self.v * 2 * k")))
+    (ok (eql (py:py-call "pbc_add" 1) 11) "__main__ global by name")
+    (ok (eql (py:py-call "pbc_add" 1 :b 2) 3) "keyword argument")
+    (ok (eql (py:py-call "len" '(1 2 3)) 3) "builtin")
+    (ok (eql (py:py-call "math.sqrt" 16) 4d0) "module attribute")
+    (ok (equal (py:py-call "os.path.join" "a" "b") (format nil "a~Ab" (py:py-eval "__import__('os').sep"))) "submodule")
+    (let ((table (py:py-call "dict" :max-size 1)))
+      (ok (eql (gethash "max_size" table) 1) ":max-size → max_size"))
+    (ok (equal (py:py-call "str" :none) "None") ":none stays positional")
+    (ok (signals (py:py-call "pbc_add" 1 :b) 'py:odd-keyword-arguments))))
+
+(deftest import-attr-method
+  (with-python-test
+    (let ((math (py:py-import "math")))
+      (ok (typep math 'py:python-object))
+      (ok (< (abs (- (py:py-attr math "pi") pi)) 1d-12))
+      (ok (eql (py:py-method math "floor" 2.5d0) 2)))
+    (ok (typep (py:py-import "os.path") 'py:python-object))
+    (ok (< (abs (- (py:py-attr "math" "e") (exp 1d0))) 1d-12) "a name designates the object")
+    (let ((box (py:py-call "PbcBox" 21)))
+      (ok (typep box 'py:python-object))
+      (ok (eql (py:py-attr box "v") 21))
+      (ok (eql (py:py-method box "twice") 42))
+      (ok (eql (py:py-method box "twice" :k 2) 84))
+      (setf (py:py-attr box "v") "ab")
+      (ok (equal (py:py-attr box "v") "ab") "setf py-attr")
+      (ok (typep (py:py-attr box "twice" :raw t) 'py:python-object)))
+    (let ((s (py:py-eval "'abc'" :raw t)))
+      (ok (equal (py:py-method s "upper") "ABC")))))
+
+(deftest namespaces
+  (with-python-test
+    (let ((g (py:py-eval "{'k': 5}" :raw t)))
+      (ok (eql (py:py-eval "k * 2" :globals g) 10))
+      (py:py-exec "j = k + 1" :globals g)
+      (ok (eql (py:py-eval "j" :globals g) 6))
+      (ok (signals (py:py-eval "j") 'py:python-error) "__main__ untouched"))))
+
+(deftest python-errors
+  (with-python-test
+    (let ((c (handler-case (py:py-eval "1/0")
+               (py:python-error (c) c))))
+      (ok (typep c 'py:python-error))
+      (ok (equal (py:python-error-type-name c) "ZeroDivisionError"))
+      (ok (search "division" (py:python-error-message c)))
+      (ok (search "ZeroDivisionError" (py:python-error-traceback c)))
+      (ok (typep (py:python-error-exception c) 'py:python-object))
+      (ok (eq (py:py-call "isinstance" (py:python-error-exception c)
+                          (py:py-eval "ZeroDivisionError" :raw t))
+              t)
+          "the exception object")
+      (ok (search "ZeroDivisionError" (princ-to-string c))))
+    (ok (eql (py:py-eval "2") 2) "the error indicator is clear afterwards")
+    (ok (signals (py:py-call "int" "x") 'py:python-error))
+    (let ((c (handler-case (py:py-exec "def broken(:") (py:python-error (c) c))))
+      (ok (equal (py:python-error-type-name c) "SyntaxError")))
+    (let ((c (handler-case (py:py-import "no_such_module_pbc") (py:python-error (c) c))))
+      (ok (equal (py:python-error-type-name c) "ModuleNotFoundError")))
+    (let ((c (handler-case (py:py-exec "import json; json.loads('{')") (py:python-error (c) c))))
+      (ok (equal (py:python-error-type-name c) "json.decoder.JSONDecodeError") "qualified type name"))
+    (ok (signals (py:py-call "math.no_such_function") 'py:python-error))
+    (ok (signals (py:py-attr "math" "nope") 'py:python-error))))
