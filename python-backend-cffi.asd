@@ -3,7 +3,7 @@
   :description "Embedded CPython for Common Lisp through CFFI, in the venv asdf-python made: 3.13, 3.14, 3.15 and free-threaded builds, no C compiler"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "asdf-python" "0.3.1")
+  :depends-on ((:version "asdf-python" "0.4.0")
                (:version "cffi" "0.24.1")
                (:version "buffer-protocol" "0.2.0")
                "bordeaux-threads"
@@ -32,6 +32,8 @@
                (:file "protocol")
                (:file "buffers")
                (:file "lisp-module")
+               (:file "modules")
+               (:file "classes")
                (:file "component"))
   :in-order-to ((test-op (test-op "python-backend-cffi/tests"))))
 
@@ -75,6 +77,8 @@
                (:file "iteration-test")
                (:file "context-test")
                (:file "buffer-test")
+               (:file "module-test")
+               (:file "class-test")
                (:file "threads-test")
                (:module "async"
                 :serial t
@@ -84,6 +88,7 @@
                              (:file "cancel-test")
                              (:file "iteration-test")
                              (:file "stack-test")
+                             (:file "module-test")
                              (:file "echo-test")))
                (:file "final-test"))
   :perform (test-op (o c)

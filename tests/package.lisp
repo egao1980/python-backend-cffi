@@ -32,11 +32,12 @@
   (unless (ap:find-executable "uv") "no uv on this host"))
 
 (defun make-wheelhouse (dir)
-  (uiop:run-program (list "uv" "run" "--no-project" "-q" "python"
-                          (uiop:native-namestring (merge-pathnames "make_wheel.py" *fixture-dir*))
-                          (uiop:native-namestring dir) "pyb-demo" "0.1")
-                    :output nil :error-output :output)
-  dir)
+  ;; pyb-extra is not installed: the missing-module test installs it.
+  (dolist (name '("pyb-demo" "pyb-extra") dir)
+    (uiop:run-program (list "uv" "run" "--no-project" "-q" "python"
+                            (uiop:native-namestring (merge-pathnames "make_wheel.py" *fixture-dir*))
+                            (uiop:native-namestring dir) name "0.1")
+                      :output nil :error-output :output)))
 
 (defvar *venv-root* nil "Venv root of this run.")
 (defvar *start-error* nil "Why Python did not start, once tried.")

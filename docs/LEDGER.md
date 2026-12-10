@@ -395,3 +395,111 @@ Open: #13, #14 (nesting bounded by the pool size); cl-repository#398; from P3: #
   `tests/async/package.lisp` (`with-async-test`, `wait-for`, `flag`).
 - `*stop-python-hooks*` exists for anything else that must run before finalize.
 - `lisp.aio` is the place for Python-side helper code (one source string, exec'd on first use).
+
+## P5: modules and classes (2026-12-10)
+
+PR #15. Done:
+
+- `define-python-module` (`src/modules.lisp`): `(define-python-module module &key package only
+  except prefix reload submodules functions)`, options literal. Package made when missing (uses no
+  package), symbols exported, inherited names shadowed. Functions: compiled `named-lambda` per
+  callable, arglist from `inspect.signature` (no default → required; default / keyword-only →
+  `&key`; positional-only default → `&optional`; `**kwargs` → `&allow-other-keys`; `*args`, no
+  signature, or `&optional` + `&key` → `(req… &rest args)` read as `py-call`). Keywords go back by
+  their Python names (`:max-items` → `maxItems`). Classes: constructor. Other values: accessor of
+  no arguments, read live. Docstring = qualified signature + `__doc__` (+ a coroutine / async
+  generator note). Names: `python-name-to-lisp` (kebab-case); a kebab collision keeps the exact
+  Python name. Submodules: a list, or `t` (pkgutil, one level), package `PKG.SUB`.
+- Load-time design: the expansion is `(eval-when (:compile-toplevel :load-toplevel :execute)
+  (%define-python-module '<options>))`. No Python at macroexpansion; the fasl holds only options.
+  The call makes the package and compiled `:functions` stubs (dynamic: look the attribute up, call
+  it), then `call-when-python-runs` introspects now if Python runs, else at `start-python`.
+  Introspection again (reload) redefines through `(setf fdefinition)`: no warnings; names gone are
+  fmakunbound.
+- `call-when-python-runs key fn` (core, `src/eval.lisp`): keyed registry, run in order at the end
+  of `%start`; each run under a `continue` restart (skip).
+- `python-module-not-found` (module, venv, cause); restarts `install-python-package` (&optional
+  requirement → `asdf-python:install-requirements` into the running venv, then
+  `importlib.invalidate_caches`, import again), `retry`, `continue`. Only a ModuleNotFoundError
+  naming the module (or a parent) maps; a missing dependency inside stays a `python-error`.
+- Classes (`src/classes.lisp`): `py-make-class name bases &key methods attributes doc metaclass
+  module` (`types.new_class` in `lisp.interop`; methods `(name callable &key kind setter)`, kinds
+  `:method :static :class :property :abstract`; Lisp functions wrapped in a Python function so they
+  bind; `__init__`'s value dropped; NIL from comparisons / `__bool__` / `__contains__` → False).
+  `define-python-class name (bases…) items…` (sugar; class made via `call-when-python-runs`,
+  constructor function `name`, `find-python-class`), `py-super class self`.
+  `python-class-undefined`.
+- Helper module `lisp.interop` (introspection + make_class), made once per interpreter.
+- #4: libpython from `asdf-python:venv-python-info` (`venv-build-info`); our probe
+  (`python-build-info`: also `LIBPL`, every candidate) is the fallback when `:libpython` is NIL.
+  Never needed on the 8 legs. Dependency `(:version "asdf-python" "0.4.0")`.
+- #7: `lisp.eval / function / symbol_value(…, package=None)`, `*lisp-module-package*`
+  ("CL-USER"); `lisp.function` takes `(setf name)`; bad package / name → ValueError / TypeError.
+- #13: `py-async:define-python-async-function (name &key python-name module) lambda-list body`:
+  a defun plus `module.python_name` (default `__main__`) as a `py-async-function` calling the
+  current definition, installed through `call-when-python-runs`.
+- Fixture wheel: `pyb-demo` gained functions of every parameter shape, a class, an `async def`,
+  a submodule; `pyb-extra` is built but not installed (the install-restart test installs it).
+- Tests: `tests/module-test.lisp`, `tests/class-test.lisp` (core, before `threads-test`),
+  `tests/async/module-test.lisp`. The top-level `define-python-module` / `define-python-class` /
+  `define-python-async-function` forms in them load before Python starts (deferred path; on
+  repeat runs the test fasls load from the cache in a fresh image). `module-fasl-reuse`:
+  compile-file while Python runs, load the fasl twice, no warnings (besides the file's own defun
+  redefinition, SBCL's usual style warning). numpy: whole module wrapped.
+
+Evidence, local (macOS arm64, SBCL 2.6.11, one process each, sequential,
+`PYTHON_BACKEND_CFFI_NUMPY=1`), all 3 suites green, 650 passed checks per run:
+
+```
+3.13:  All 3 tests passed; Python 3.13.18 (PYTHON-3.13);  numpy: 479 wrappers in 0.83 s
+3.14:  All 3 tests passed; Python 3.14.10 (PYTHON-3.14);  numpy: 479 wrappers in 0.78 s
+3.15:  All 3 tests passed; Python 3.15.2 (PYTHON-3.15);   numpy: 479 wrappers in 0.81 s
+3.14t: All 3 tests passed; Python 3.14.10 (PYTHON-3.14T); numpy: 479 wrappers in 1.89 s
+3.15t: All 3 tests passed; Python 3.15.2 (PYTHON-3.15T);  numpy: 479 wrappers in 1.96 s
+```
+
+CI, PR #15 commit f6c1ec2, run 48468484614, all 8 legs green (numpy wrapped on each):
+
+```
+ubuntu   3.13 / 3.14 / 3.15 / 3.14t / 3.15t   numpy 481 wrappers, 0.86–1.45 s
+ubuntu   3.14 (three-OS leg)
+macOS    3.14 (self-hosted arm64)             479 wrappers, 0.92 s
+windows  3.14 (python314.dll)                 479 wrappers, 1.45 s; install restart works
+```
+
+Deviations from the plan:
+
+- Constants are accessor functions (`(np:pi)`), not symbol macros: read live, work with `funcall`
+  / `#'`, and need no symbol at compile time beyond `:functions`.
+- Python parameters with a default are `&key` only: `(count :start 5)`, not `(count 5)`
+  (positional-only defaults stay `&optional`). Mixing `&optional` and `&key` would style-warn.
+- Classes use `types.new_class`, not `type(name, bases, dict)`: picks the bases' metaclass
+  (abc.ABC) and runs `__init_subclass__` the same way.
+- Wrappers are compiled at definition (`compile nil`) for real arglists; stubs too (SBCL keeps a
+  closure's docstring by name, which would shadow the introspected one).
+- Introspection also runs at compile time when the compiling image has Python running, so a
+  later form of the same file can name any wrapper. The fasl still holds only options.
+- Optional async-aware wrappers not built: #16.
+
+Open: #16 (new); from P4: #14, cl-repository#398; P3: #11; P2: #8; P1: #3.
+Closed by PR #15: #4, #7, #13.
+
+## What P6 needs to know
+
+- Version is still 0.0.1 (P5 did not bump). Dependencies: asdf-python 0.4.0 now.
+- New core exports: `define-python-module`, `python-name-to-lisp`, `call-when-python-runs`,
+  `install-python-package`, `retry`, `py-make-class`, `define-python-class`, `find-python-class`,
+  `py-super`, `venv-build-info`, `*lisp-module-package*`, conditions `python-module-not-found`,
+  `python-class-undefined`. Async: `define-python-async-function`. Decide before 0.1.0 whether the
+  exported restart name `retry` is too generic (conflicts for packages that `:use` this and another
+  package exporting `retry`).
+- README has "Modules as packages" and "Python classes from Lisp"; the P6 rewrite should keep the
+  arglist table (keyword-only use of defaulted parameters surprises py4cl2 users less than it
+  surprises plain Python users) and the load-time trade-off paragraph.
+- Interop table rows: modules → Lisp packages (done), Lisp subclasses of Python classes (done),
+  async methods (done via `py-async-function`), async-aware module wrappers (gap, #16), Lisp CLOS
+  classes seen as Python classes (gap: proxies only, no CLOS → Python type mapping).
+- `define-python-module` in a library: name the called functions in `:functions`, or callers
+  compiled before Python starts get reader errors. Document in the release README example.
+- Wrapping numpy costs ~1 s at each start (1.9 s on free-threaded builds locally): no cache by
+  design (fasls carry no module contents). A cache keyed by module version could be a later issue.
