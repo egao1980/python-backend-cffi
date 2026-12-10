@@ -660,17 +660,19 @@ packages, same API.
 
 | | SBCL | CCL | ECL | ABCL |
 | --- | --- | --- | --- | --- |
-| status | done (x86-64, arm64) | planned (spike: works, pure Lisp) | planned (spike: works, small C shim) | planned (JNA, spike pending) |
-| `:exact-exits` | yes | yes in the spike (throw to the catch frame) | yes in the spike (C shim) | ? |
-| `:pinned-views` | yes | no (only a GC-wide lock) | not needed | ? |
-| `:stable-lisp-buffers` | no (moving GC) | no | yes (Boehm does not move) | ? |
-| `:foreign-thread-callbacks` | yes | yes | yes, through a C trampoline | ? |
-| zero-copy `:static` / `:foreign` | yes | yes | yes | ? |
+| status | done (x86-64, arm64) | planned (spike: works, pure Lisp) | planned (spike: works, small C shim) | planned (spike: works, JNA, a small Java class) |
+| `:exact-exits` | yes | yes in the spike (throw to the catch frame) | yes in the spike (C shim) | yes in the spike (catch the Java `ControlTransfer`, rethrow it later) |
+| `:pinned-views` | yes | no (only a GC-wide lock) | not needed | no |
+| `:stable-lisp-buffers` | no (moving GC) | no | yes (Boehm does not move) | no (copies) |
+| `:foreign-thread-callbacks` | yes | yes | yes, through a C trampoline | yes (one JVM thread per Python thread, detached when it ends) |
+| zero-copy `:static` / `:foreign` | yes | yes | yes | `:foreign` (`:static :f64` fails in buffer-protocol on ABCL) |
+| float traps | masked around calls | none on arm64 | masked | none (JVM) |
+| stack bounds for CPython 3.14+ | SBCL's own C stack | nothing needed | nothing needed | pthread stack minus the JVM guard zones |
 
 `(py:host-capabilities)` lists what the running host has. Without a
 capability: exits end as `lisp-exit-lost`; `:lisp` buffers signal
 `python-buffer-movable` (restart `copy-buffer`); everything else works.
-Spike experiments: `docs/spikes/ccl/`, `docs/spikes/ecl/`.
+Spike experiments: `docs/spikes/ccl/`, `docs/spikes/ecl/`, `docs/spikes/abcl/`.
 
 ### Writing a host
 
@@ -685,10 +687,11 @@ load. The null host (`python-host` itself) runs every default.
 | `host-capability-list`, `host-name` | capabilities, a name | `()`, `"null host"` |
 | `host-call-with-foreign-float-traps` | traps around every call into Python | float-features, all masked |
 | `host-call-with-lisp-float-traps` | Lisp's traps inside a callback | no change |
-| `host-thread-stack-bounds` | the C stack a thread runs C on (CPython 3.14+) | `nil` |
+| `host-thread-stack-bounds` | the stack CPython may use on a thread (3.14+), less any guard zones | `nil` |
+| `host-attach-callback-thread`, `host-detach-callback-thread` | a foreign thread's first callback; its end | `nil`, nothing |
 | `host-make-thread` | threads the core starts | bt2, no condition trapping |
 | `host-finalizer-thread-p` | a thread that must not call Python | `nil` |
-| `host-call-stopping-exits`, `host-exit-live-p`, `host-resume-exit` | stop an exit at the callback boundary, check it, finish it | drop the exit |
+| `host-call-stopping-exits`, `host-exit-live-p`, `host-resume-exit` | stop an exit at the callback boundary (or turn a host failure into a condition), check it, finish it | drop the exit |
 | `host-call-with-pinned-vector` | a vector's data, pinned | `host-unsupported` |
 | `host-foreign-symbol-pointer` | resolve libpython symbols | `cffi:foreign-symbol-pointer` |
 | `host-callback-definition`, `host-callback-pointer` | define a C callback, its entry point (trampolines) | `cffi:defcallback`, `cffi:get-callback` |

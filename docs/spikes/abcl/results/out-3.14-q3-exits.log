@@ -1,0 +1,32 @@
+; cl-repo: dependencies from cl-repo.lock (16 packages)
+Armed Bear Common Lisp 1.9.3
+Java 27.0.1.1 Homebrew
+OpenJDK 64-Bit Server VM
+Low-level initialization completed in 0.065 seconds.
+Startup completed in 0.293 seconds.
+
+; Compilation unit finished
+;   The following functions were used but not defined:
+;     SPIKE::RESUME
+;     SPIKE::PENDING-KIND
+;     SPIKE::BOUNDARY-CALL
+
+Q3 ok   boundary helper: bytecode, ready in 0.00 s
+Q3 ok   throw → (1 2 3); log (:INNER-CLEANUP (:STOPPED "Throw" :X-AT-BOUNDARY :GLOBAL) (:PYTHON-RETURNED "LispUnwind") :OUTER-CLEANUP); Python finally ran 1 time(s)
+Q3 ok   return-from → (:R 7); log (:INNER-CLEANUP (:STOPPED "Return" :X-AT-BOUNDARY :GLOBAL) (:PYTHON-RETURNED "LispUnwind") :OUTER-CLEANUP); Python finally ran 1 time(s)
+Q3 ok   special binding made inside the callback is undone at the boundary (x = :GLOBAL)
+Q3 ok   go → (10); log (:INNER-CLEANUP (:STOPPED "Go" :X-AT-BOUNDARY :GLOBAL) (:PYTHON-RETURNED "LispUnwind") :OUTER-CLEANUP); Python finally ran 1 time(s)
+Q3 ok   invoke-restart → ((:RESTARTED 5)); log (:INNER-CLEANUP (:STOPPED "Go" :X-AT-BOUNDARY :GLOBAL) (:PYTHON-RETURNED "LispUnwind") :OUTER-CLEANUP); Python finally ran 1 time(s)
+Q3 ok   handler-case → ((:HANDLED "boom")); log (:INNER-CLEANUP (:STOPPED "Go" :X-AT-BOUNDARY :GLOBAL) (:PYTHON-RETURNED "LispUnwind") :OUTER-CLEANUP); Python finally ran 1 time(s)
+Q3 ok   nested callbacks: inner exit resumes at the inner caller → 41
+Q3 ok   return-from with 40 values → 40 values back
+Q3 ok   throw with zero values → NIL
+Q3 ok   throw from a Python thread to a main-thread tag → (:CONTROL-ERROR)
+Q3 ok   return-from from a Python thread: stopped there (Python saw LispUnwind), rethrow on main refused → lisp-exit-lost
+Dec 10, 2026 10:52:56 AM com.sun.jna.Native$1 uncaughtException
+WARNING: JNA: Callback jdk.proxy2.$Proxy5@59d84499 threw the following exception
+org.armedbear.lisp.Throw
+
+Q3 ok   (info) WITHOUT a boundary: catch got :PYTHON-ERROR; Python saw "SystemError" (JNA's handler printed the throwable, the callback returned NULL)
+Q3 ok   normal return through the boundary
+Q3 ok   (info) boundary call overhead: 0.25 us

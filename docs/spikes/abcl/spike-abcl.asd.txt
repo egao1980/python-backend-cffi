@@ -1,0 +1,11 @@
+(defsystem "spike-abcl"
+  :description "S1 spike: python-backend-cffi on ABCL (scratch only)"
+  :depends-on ((:version "asdf-python" "0.4.1")
+               (:version "cffi" "0.24.1")
+               (:version "buffer-protocol" "0.2.0")
+               (:version "event-protocol" "0.7.0")
+               "event-protocol/promises"
+               (:version "cl-stack-executors" "0.2.0")
+               "bordeaux-threads" "trivial-garbage" "float-features" "closer-mop"
+               ;; test/async extras
+               "blackbird" "rove" "event-backend-nio" "event-backend-libuv"))

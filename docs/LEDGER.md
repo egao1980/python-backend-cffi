@@ -775,3 +775,143 @@ As for 0.1.1 above, plus:
   live); `*module-cache*`.
 - CI: 10 legs, adds Windows 3.14t and the newest SBCL.
 - Limits: SBCL x86-64 / arm64 only; one interpreter per image, `stop-python` final.
+
+## R0: core and host protocol, 0.3.0 (2026-12-10)
+
+Contract: cl-workspace `docs/PYTHON-PORTABILITY-PLAN-2026-12-10.md` (phase R0).
+
+Done:
+
+- Systems: `python-backend-cffi/core` (portable code, no `sb-` symbol, no `#+sbcl`),
+  `python-backend-cffi/sbcl` (`src/hosts/sbcl.lisp`), `python-backend-cffi/no-host`
+  (`src/hosts/none.lisp`: the "needs SBCL" error). Umbrella `python-backend-cffi` =
+  `:feature` deps: no-host first on other Lisps (stops before the core loads), else core +
+  sbcl. `:provides` lists all five systems. `/async` and `/tests` depend on the umbrella.
+- Host protocol, `src/host.lisp` (docstrings are the spec), class `python-host` = null host,
+  `*host*`, `(host-capabilities)`:
+  - `host-call-with-foreign-float-traps`: traps around every call (default float-features)
+  - `host-call-with-lisp-float-traps`: Lisp's traps in a callback (default none)
+  - `host-thread-stack-bounds`: stack CPython may use, guard zones taken off (default nil);
+    passed to `set-thread-stack-limits` for a Lisp thread's first call and a foreign
+    thread's first callback
+  - `host-attach-callback-thread` / `host-detach-callback-thread`: a foreign thread's first
+    callback attaches (→ T), the core arms a `threading.local` sentinel (lisp.interop
+    `arm_thread_detach`) whose `__del__` calls detach as Python ends the thread
+  - `host-make-thread`: core threads (default bt2, `:trap-conditions nil`)
+  - `host-finalizer-thread-p` (default nil)
+  - `host-call-stopping-exits` / `host-exit-live-p` / `host-resume-exit`: exits at the
+    callback boundary, → value, outcome (`nil` / `:exit` state / `:error` condition for a
+    host-level failure), datum; no stack-walk assumption (ABCL: catch and rethrow the
+    Java `ControlTransfer`). Core keeps `pending-exit` (state + resumed) and
+    `resume-exit`; default drops the exit → `lisp-exit-lost`
+  - `host-call-with-pinned-vector`: pinned data pointer (default `host-unsupported`)
+  - `host-foreign-symbol-pointer`: every libpython symbol (default CFFI)
+  - `host-callback-definition` (macro-time) + `host-callback-pointer` (entry point);
+    `*python-callbacks*` lists (name return-type arg-types) of every callback
+  - `host-function-name` (default `function-lambda-expression`)
+  - `host-compile`: module wrappers (SBCL muffles compiler notes)
+  - capabilities `:exact-exits :pinned-views :stable-lisp-buffers :foreign-thread-callbacks`
+- Moved: `src/unwind.lisp` → `src/hosts/sbcl.lisp` (as methods; PCL's walker refuses
+  `%within-cleanup` / `%primitive` inside `defmethod`, so plain functions behind them);
+  `gil.lisp` stack bounds, float traps, finalizer thread; `buffers.lisp` pinning;
+  `callbacks.lisp` `%fun-name`; `modules.lisp` compiler notes.
+- Portability fixes: `closer-mop` for the MOP; `%named-lambda` (flet) for
+  `sb-int:named-lambda`; `%variable-name-taken-p` (constantp / boundp / symbol macro) for
+  `sb-int:info`; `%make-shared-hash-table` for `:synchronized` / `:weakness` (CCL refused
+  the keyword); release queue lock-free (`atomics:cas` on the special, SBCL = `sb-ext:cas`),
+  closes #32; pin and pool threads through `host-make-thread`.
+- Buffers: `:pinned-views` → as before; `:stable-lisp-buffers` → no pin, `py-memoryview`
+  takes `:lisp` (the export keeps the vector); neither → `python-buffer-movable`, restart
+  `copy-buffer` in `with-python-view` too.
+- Tests: capability gates (`with-capabilities`, `with-any-capability`: explicit skip with
+  the host name and what is missing) on exits, Python-thread callbacks, pinned views,
+  `py-memoryview` refusal, `unwind-test` (now on `host-call-stopping-exits`).
+  New `host-test`: core sources have no `sb-…:` / `#±sbcl`; SBCL host capabilities;
+  #32 (a finalizer's push while the release lock is held: 0.2.0 = recursive lock error;
+  a push during a drain; 8 threads × 1000 pushes vs a draining thread); a core thread
+  survives a signalled condition and a `compile`; null host smoke (callbacks, errors, a
+  throw → `lisp-exit-lost` with the cleanup run and Python seeing `LispUnwind`,
+  `:lisp` buffers refused, `copy-buffer`, a gate skipping); a host that attaches Python's
+  threads gets one detach per thread (4 threads); a host failure at the boundary
+  (`:error`) → `LispError` in Python, the same condition (`eq`) in Lisp.
+- `docs/spikes/{ccl,ecl,abcl}/`: the S1–S3 experiments and results.
+
+Deviations:
+
+- SBCL reports three capabilities: `:exact-exits :pinned-views :foreign-thread-callbacks`.
+  `:stable-lisp-buffers` would be false (SBCL's GC moves vectors), so the test asserts the
+  three and the absence of the fourth.
+- Some test helpers stay SBCL-only (not core): `module-test` (`%fun-lambda-list`,
+  `redefinition-with-defun`), `module-cache-test` (child SBCL). R2/R3 gate or port them.
+- Wrapper functions are named `(flet name)` on SBCL now (was `name`), from `%named-lambda`.
+- Mid-phase the ABCL spike landed: added `host-attach-callback-thread` /
+  `host-detach-callback-thread`, the `:error` outcome of `host-call-stopping-exits`, and
+  guard-zone wording for stack bounds, with tests (custom hosts in `host-test`).
+
+Issues: closed #32; filed #35 (ABCL CAS). Related: buffer-protocol#4 (ABCL `:static`).
+
+Evidence:
+Local, macOS arm64, SBCL 2.6.11, `PYTHON_BACKEND_CFFI_NUMPY=1`, one process per version.
+Checks per run: 894 at 0.2.0 (3.14 baseline, same machine) → 941 after the split → 946
+with the ABCL additions (3.14 run). Full matrix on the split (941 each):
+
+```
+3.13:  All 4 tests passed; Python 3.13.18 (PYTHON-3.13)
+3.14:  All 4 tests passed; Python 3.14.10 (PYTHON-3.14)
+3.15:  All 4 tests passed; Python 3.15.2 (PYTHON-3.15)
+3.14t: All 4 tests passed; Python 3.14.10 (PYTHON-3.14T)
+3.15t: All 4 tests passed; Python 3.15.2 (PYTHON-3.15T)
+```
+
+One skip per run, on purpose: the null host's capability gate
+(`host null host lacks :PINNED-VIEWS (has NIL)`).
+
+Other Lisps, same tree: the core alone loads on CCL 1.14 and ECL 26.5.5 (arm64,
+`CORE-LOADED host=null host caps=NIL`); the umbrella stops on both with
+`python-backend-cffi needs SBCL on x86-64 or arm64; this is ECL arm64. (CCL, ECL and ABCL
+hosts are planned. …)`.
+
+## What R2/R3 (CCL, ECL hosts) need to know
+
+- A host is `src/hosts/<lisp>.lisp` + system `python-backend-cffi/<lisp>` in the `.asd`;
+  add its `:feature` to the umbrella's two `:feature` lines and to `:provides`, and drop that
+  Lisp from the no-host condition. Subclass `python-host`, `(setf *host* …)` at load.
+- Checked 2026-12-10: the core alone loads on CCL 1.14 and ECL 26.5.5 (arm64, null host);
+  the umbrella stops there with the "needs SBCL" message.
+- Exits: return `(values nil t state)` from `host-call-stopping-exits`; the core wraps the
+  state in `pending-exit` and calls `host-exit-live-p` then `host-resume-exit`. The CCL
+  spike's `with-exits-stopped` (catch inside, cleanup throws to it) maps one to one; ECL's
+  `spike_call_stopping_exits` returns `(:exit …)`, i.e. the state.
+- CCL: `host-foreign-symbol-pointer` = dlsym(RTLD_DEFAULT, name) (CFFI's `_` prefix finds
+  `_PyErr_Clear`); no `:pinned-views` (only `with-pointer-to-ivector` = without-gcing);
+  finalizers run on the Initial process (`host-finalizer-thread-p` can stay nil: queued
+  pushes are lock-free now).
+- ECL: `:stable-lisp-buffers`, so `host-call-with-pinned-vector` = pointer to
+  `vector.self` (`cffi:with-pointer-to-vector-data`). Finalizers run on the allocating
+  thread, maybe inside a call into Python: the push is safe (#32), but `%buffer-releaser`
+  calls `with-python` unless `host-finalizer-thread-p`: make it true while a finalizer
+  runs, or check the GIL. Callbacks need a C trampoline (`ecl_import_current_thread`):
+  `host-callback-pointer` returns it, built for every entry of `*python-callbacks*`
+  (core callbacks are compiled before the host, so `host-callback-definition` only covers
+  later ones). Compile ffi with `cffi-sys:*cffi-ecl-method*` `:dlopen`. `host-make-thread`
+  with an 8 MB pthread on macOS. `host-compile`: bind `c::*suppress-compiler-messages*`.
+- The release queue uses `atomics:cas` on a special: atomics supports SBCL, CCL, ECL, not
+  ABCL (R1 needs a host primitive or an atomics port).
+- Module cache fasls are named `.fasl`; fine for `compile-file` everywhere, but the cache
+  key should get the implementation (it has type and version already).
+- Tests to gate or port per Lisp: `module-test` lambda lists, `module-cache-test` child
+  process (spawns SBCL), `sbcl-host-capabilities` (skips on others).
+- ABCL (R1, spike `docs/spikes/abcl/`): capabilities `:exact-exits
+  :foreign-thread-callbacks`. Exits: `host-call-stopping-exits` catches the Java
+  `ControlTransfer` (`pbabcl.Boundary`, made at load by bytecode or javac), copies the
+  thread's values, resets special bindings; `host-exit-live-p` = same thread;
+  `host-resume-exit` rethrows the same object. A Java `StackOverflowError` at the
+  boundary → `:error` with a Lisp condition. Callbacks: JNA `CallbackThreadInitializer`
+  (daemon, detach=false) keeps one JVM thread per Python thread;
+  `host-attach-callback-thread` → T on the first callback, `host-detach-callback-thread`
+  = `Native.detach(true)`. Stack: pthread bounds minus the JVM guard/shadow zones via
+  `host-thread-stack-bounds` (3.13 has no API: a deep recursion crashed there, rc 132).
+  Float traps: `host-call-with-foreign-float-traps` = funcall. No pinning, `:lisp`
+  buffers copy. `:static` buffers of other element types fail (buffer-protocol#4).
+  atomics has no ABCL support: the release queue needs a primitive (e.g. an
+  `AtomicReference`) through the host or an atomics port (#35).

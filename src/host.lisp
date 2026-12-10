@@ -68,10 +68,13 @@ Default: no change (Lisp code runs with the traps masked).")
 ;;; Threads
 
 (defgeneric host-thread-stack-bounds (host)
-  (:documentation "→ start address, size in bytes of the C stack the calling
-thread runs C on, or NIL. Reported to CPython 3.14+ for a thread's first call
-(it compares stack addresses: wrong bounds defer every deallocation). Only a
-Lisp that runs C off the pthread stack needs it. Default: NIL.")
+  (:documentation "→ start address, size in bytes of the C stack CPython may use
+on the calling thread, or NIL. Reported to CPython 3.14+ (through
+SET-THREAD-STACK-LIMITS) for a Lisp thread's first call and a foreign
+thread's first callback: it compares stack addresses, and wrong bounds defer
+every deallocation or let it run into guard pages. A Lisp that runs C off the
+pthread stack (SBCL) gives that stack; one with guard zones of its own on the
+pthread stack (the JVM) gives the pthread stack minus them. Default: NIL.")
   (:method ((host python-host)) nil))
 
 (defgeneric host-make-thread (host function name)
@@ -88,6 +91,22 @@ bordeaux-threads#140).")
   "Start a core thread through the host."
   (host-make-thread *host* function name))
 
+(defgeneric host-attach-callback-thread (host)
+  (:documentation "Called at the start of every callback, on the calling thread
+(thread state attached). → true when this call attached the thread to the
+Lisp just now (its first callback, a thread the Lisp did not make): the core
+then reports its stack (HOST-THREAD-STACK-BOUNDS) and arranges
+HOST-DETACH-CALLBACK-THREAD for when Python ends the thread. A host whose
+callback entry attaches by itself (a C trampoline) may do nothing here.
+Default: NIL.")
+  (:method ((host python-host)) nil))
+
+(defgeneric host-detach-callback-thread (host)
+  (:documentation "Called on a thread HOST-ATTACH-CALLBACK-THREAD attached, as
+Python ends it (from a callback: the last one on that thread). Undo the
+attach (ABCL: Native.detach). Default: nothing.")
+  (:method ((host python-host)) nil))
+
 (defgeneric host-finalizer-thread-p (host)
   (:documentation "True when the calling thread is one that must not call
 Python: a dedicated finalizer thread. Releases from there are queued.
@@ -97,12 +116,17 @@ Default: NIL.")
 ;;; Non-local exits at the callback boundary
 
 (defgeneric host-call-stopping-exits (host function)
-  (:documentation "Call FUNCTION (no arguments, one value) as a callback body.
-→ its value, NIL when it returns. When a non-local exit (throw, return-from,
-go, invoke-restart) leaves FUNCTION, stop it here, run the cleanups between,
-and return NIL, T and a state from which HOST-RESUME-EXIT can restart the same
-exit with the same values (NIL when the exit could not be read). Nothing may
-unwind past this call: C frames are below it.
+  (:documentation "Call FUNCTION (no arguments, one value) as a callback body;
+nothing may unwind past this call (C frames are below it). → VALUE OUTCOME DATUM:
+- FUNCTION returned: its value, NIL, NIL.
+- a non-local exit (throw, return-from, go, invoke-restart) left FUNCTION:
+  stop it here, after the cleanups between, and return NIL, :EXIT and a state
+  from which HOST-RESUME-EXIT restarts the same exit with the same values (NIL
+  when it could not be read). How is the host's: a stack walk (SBCL), a catch
+  frame (CCL), a C frame (ECL), a caught Java ControlTransfer rethrown later
+  (ABCL; special bindings made inside are undone here).
+- a host-level failure no Lisp handler saw (ABCL: a Java StackOverflowError):
+  NIL, :ERROR and a Lisp condition for it; Python gets lisp.LispError.
 Default: an UNWIND-PROTECT whose cleanup leaves to this call, so the exit is
 dropped and its state is NIL; the outer call then signals LISP-EXIT-LOST.")
   (:method ((host python-host) function)
@@ -112,11 +136,12 @@ dropped and its state is NIL; the outer call then signals LISP-EXIT-LOST.")
              (return-from boundary
                (values (multiple-value-prog1 (funcall function) (setf done t)) nil nil))
           (unless done
-            (return-from boundary (values nil t nil))))))))
+            (return-from boundary (values nil :exit nil))))))))
 
 (defgeneric host-exit-live-p (host state)
   (:documentation "True when the exit STATE (from HOST-CALL-STOPPING-EXITS) can
-be resumed here: same thread, target still on its stack. Default: NIL.")
+be resumed here: same thread, target still live (on the stack, the catch
+chain …). Default: NIL.")
   (:method ((host python-host) state)
     (declare (ignore state))
     nil))

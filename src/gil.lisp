@@ -127,7 +127,7 @@ Any call into Python does this too."
 (defun %call-from-python (thunk error-value)
   "THUNK's value, or ERROR-VALUE with a Python exception set. Never unwinds."
   (let ((outcome nil))                  ; (kind . datum) once the body failed
-    (multiple-value-bind (value stopped exit)
+    (multiple-value-bind (value stopped datum)
         (host-call-stopping-exits
          *host*
          (lambda ()
@@ -138,6 +138,9 @@ Any call into Python does this too."
                       (throw '%callback-exit error-value)))
                (handler-bind ((serious-condition (lambda (c) (leave :error c)))
                               (%python-raise (lambda (c) (leave :raise c))))
+                 (when (host-attach-callback-thread *host*)
+                   (%report-native-stack)
+                   (%arm-thread-detach))
                  (host-call-with-lisp-float-traps
                   *host*
                   (lambda ()
@@ -146,12 +149,24 @@ Any call into Python does this too."
                            (value (catch '%python-failure
                                     (prog1 (funcall thunk) (setf failed nil)))))
                       (if failed (leave :python value) value)))))))))
-      (when stopped
-        (setf outcome (cons :exit (%make-pending-exit exit))
-              value error-value))
+      (ecase stopped
+        ((nil))
+        (:exit (setf outcome (cons :exit (%make-pending-exit datum)) value error-value))
+        (:error (setf outcome (cons :error datum) value error-value)))
       (when outcome
         (%set-callback-exception outcome))
       value)))
+
+;;; Foreign threads the host attached for a callback: detached when Python
+;;; ends them (a threading.local whose __del__ calls back, lisp.interop).
+
+(defun %detach-callback-thread ()
+  (host-detach-callback-thread *host*)
+  nil)
+
+(defun %arm-thread-detach ()
+  "Call HOST-DETACH-CALLBACK-THREAD when Python ends the calling thread."
+  (py-funcall (%interop "arm_thread_detach") #'%detach-callback-thread))
 
 (defmacro define-python-callback (name return-type (&rest args) &body body)
   "A C callback (through the host) whose BODY runs behind the callback boundary."

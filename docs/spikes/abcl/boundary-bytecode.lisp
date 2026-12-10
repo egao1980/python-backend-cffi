@@ -1,0 +1,120 @@
+;;; The callback boundary helper without javac: two tiny classes emitted with
+;;; ABCL's own class-file writer (package JVM, as cffi-abcl does for its
+;;; callback interfaces), loaded from a byte array. Same contract as
+;;; java/pbabcl/Boundary.java:
+;;;   (funcall *call* fn)      → fn's values, or a JAVA-OBJECT holding
+;;;                              (transfer-object . values-object), with the
+;;;                              special bindings made inside fn undone
+;;;   (funcall *rethrow* cons) → sets the thread's values, throws the transfer
+;;; Liveness (same thread, once) is checked in Lisp before *rethrow*.
+(in-package #:spike)
+
+(defun %jvm-class (name) (jvm::make-jvm-class-name name))
+
+(defun %load-class-bytes (dotted-name bytes)
+  (let* ((class (java:jcall "loadClassFromByteArray" java::*classloader* dotted-name bytes))
+         (ctor (java:jcall "getConstructor" class (java:jnew-array "java.lang.Class" 0))))
+    (java:jcall "newInstance" ctor (java:jnew-array "java.lang.Object" 0))))
+
+(defun %emit-function-class (dotted-name emit-execute)
+  "Bytes of a subclass of org.armedbear.lisp.Function whose execute(LispObject)
+body EMIT-EXECUTE emits."
+  (let* ((function-class (%jvm-class "org.armedbear.lisp.Function"))
+         (class-file (jvm::make-class-file (%jvm-class dotted-name) function-class '(:public :final))))
+    (let ((ctor (jvm::make-jvm-method :constructor :void nil :flags '(:public))))
+      (jvm::class-add-method class-file ctor)
+      (jvm::with-code-to-method (class-file ctor)
+        (setf jvm::*registers-allocated* 1)
+        (jvm::aload 0)
+        (jvm::emit-invokespecial-init function-class nil)
+        (jvm::emit 'return)))
+    (let ((execute (jvm::make-jvm-method "execute" jvm::+lisp-object+ (list jvm::+lisp-object+)
+                                         :flags '(:public :final))))
+      (jvm::class-add-method class-file execute)
+      (jvm::with-code-to-method (class-file execute)
+        (setf jvm::*registers-allocated* 5)   ; this, arg, three locals
+        (funcall emit-execute)))
+    (jvm::finalize-class-file class-file)
+    (let ((s (sys::%make-byte-array-output-stream)))
+      (jvm::write-class-file class-file s)
+      (sys::%get-output-stream-bytes s))))
+
+(defun %emit-call ()
+  ;; locals: 0 this, 1 fn, 2 thread, 3 mark, 4 transfer
+  (let ((start (gensym "START")) (end (gensym "END")) (handler (gensym "HANDLER"))
+        (thread jvm::+lisp-thread+)
+        (object jvm::+lisp-object+)
+        (java-object (%jvm-class "org.armedbear.lisp.JavaObject"))
+        (cons (%jvm-class "org.armedbear.lisp.Cons")))
+    (jvm::emit-invokestatic thread "currentThread" nil thread)
+    (jvm::astore 2)
+    (jvm::aload 2)
+    (jvm::emit-invokevirtual thread "markSpecialBindings" nil jvm::+lisp-special-bindings-mark+)
+    (jvm::astore 3)
+    (jvm::label start)
+    (jvm::aload 1)
+    (jvm::emit-invokevirtual object "execute" nil object)
+    (jvm::label end)
+    (jvm::emit 'areturn)
+    (jvm::label handler)
+    (jvm::astore 4)
+    ;; new JavaObject(new Cons(new JavaObject(transfer), new JavaObject(thread._values)))
+    (jvm::emit-new java-object)
+    (jvm::emit 'dup)
+    (jvm::emit-new cons)
+    (jvm::emit 'dup)
+    (jvm::emit-new java-object)
+    (jvm::emit 'dup)
+    (jvm::aload 4)
+    (jvm::emit-invokespecial-init java-object (list jvm::+java-object+))
+    (jvm::emit-new java-object)
+    (jvm::emit 'dup)
+    (jvm::aload 2)
+    (jvm::emit-getfield thread "_values" jvm::+lisp-object-array+)
+    (jvm::emit-invokespecial-init java-object (list jvm::+java-object+))
+    (jvm::emit-invokespecial-init cons (list object object))
+    (jvm::emit-invokespecial-init java-object (list jvm::+java-object+))
+    ;; thread.resetSpecialBindings(mark); thread._values = null
+    (jvm::aload 2)
+    (jvm::aload 3)
+    (jvm::emit-invokevirtual thread "resetSpecialBindings" (list jvm::+lisp-special-bindings-mark+) nil)
+    (jvm::aload 2)
+    (jvm::emit 'aconst_null)
+    (jvm::emit-putfield thread "_values" jvm::+lisp-object-array+)
+    (jvm::emit 'areturn)
+    (jvm::add-exception-handler start end handler (%jvm-class "org.armedbear.lisp.ControlTransfer"))))
+
+(defun %emit-rethrow ()
+  ;; arg 1: the Cons (transfer-object . values-object)
+  (let ((thread jvm::+lisp-thread+) (object jvm::+lisp-object+))
+    (jvm::emit-invokestatic thread "currentThread" nil thread)
+    (jvm::aload 1)
+    (jvm::emit-invokevirtual object "cdr" nil object)
+    (jvm::emit-invokevirtual object "javaInstance" nil jvm::+java-object+)
+    (jvm::emit-checkcast jvm::+lisp-object-array+)
+    (jvm::emit-putfield thread "_values" jvm::+lisp-object-array+)
+    (jvm::aload 1)
+    (jvm::emit-invokevirtual object "car" nil object)
+    (jvm::emit-invokevirtual object "javaInstance" nil jvm::+java-object+)
+    (jvm::emit-checkcast (%jvm-class "java.lang.Throwable"))
+    (jvm::emit 'athrow)))
+
+(defvar *call* (%load-class-bytes "pbabcl.gen.Call" (%emit-function-class "pbabcl.gen.Call" #'%emit-call)))
+(defvar *rethrow* (%load-class-bytes "pbabcl.gen.Rethrow" (%emit-function-class "pbabcl.gen.Rethrow" #'%emit-rethrow)))
+
+;;; Common interface (also in boundary-javac.lisp).
+(defstruct pending transfer thread resumed)
+(defun boundary-call (fn)
+  "→ FN's value, or (values nil pending) when an exit left FN."
+  (let ((r (funcall *call* fn)))
+    (if (and (java:java-object-p r) (typep (java:jobject-lisp-value r) 'cons)
+             (java:jinstance-of-p (car (java:jobject-lisp-value r)) "org.armedbear.lisp.ControlTransfer"))
+        (values nil (make-pending :transfer (java:jobject-lisp-value r) :thread (bt:current-thread)))
+        r)))
+(defun pending-kind (p)
+  (java:jcall "getSimpleName" (java:jcall "getClass" (car (pending-transfer p)))))
+(defun resume (p)
+  "Rethrow P. Returns NIL when refused (other thread, or already resumed)."
+  (when (and (not (pending-resumed p)) (eq (pending-thread p) (bt:current-thread)))
+    (setf (pending-resumed p) t)
+    (funcall *rethrow* (pending-transfer p))))

@@ -147,7 +147,7 @@ mid-unwind and must transfer control out."
   (block boundary
     (with-exits-stopped (pending)
         (values (funcall function) nil nil)
-      (return-from boundary (values nil t pending)))))
+      (return-from boundary (values nil :exit pending)))))
 
 (defmethod host-call-stopping-exits ((host sbcl-host) function)
   (%call-stopping-exits function))

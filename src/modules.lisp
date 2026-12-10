@@ -13,7 +13,23 @@
 ;;; Helper module lisp.interop (also used by classes.lisp)
 
 (defparameter *interop-source* "
-import abc, importlib, inspect, pkgutil, types
+import abc, importlib, inspect, pkgutil, threading, types
+
+# arm_thread_detach(f): call f() when this thread ends (its threading.local goes).
+_thread_tls = threading.local()
+
+class _ThreadDetach:
+    __slots__ = ('f',)
+    def __init__(self, f):
+        self.f = f
+    def __del__(self):
+        try:
+            self.f()
+        except BaseException:
+            pass
+
+def arm_thread_detach(f):
+    _thread_tls.detach = _ThreadDetach(f)
 
 def _signature(obj):
     try:

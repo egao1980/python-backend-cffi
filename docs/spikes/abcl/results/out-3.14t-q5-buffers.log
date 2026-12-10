@@ -1,0 +1,17 @@
+; cl-repo: dependencies from cl-repo.lock (16 packages)
+Armed Bear Common Lisp 1.9.3
+Java 27.0.1.1 Homebrew
+OpenJDK 64-Bit Server VM
+Low-level initialization completed in 0.066 seconds.
+Startup completed in 0.294 seconds.
+Q5 ok   buffer-protocol loads (features: nio T)
+Q5 ok   :static :u8 → memoryview, shared both ways (Python saw 42, Lisp sees 7)
+Q5 FAIL :static :f64 cannot be made on ABCL: The value DOUBLE-FLOAT is not of type LIST.
+Q5 ok   (info) :static on ABCL works for (:U8 :U16 :U32), fails for (:U64 :I8 :I16 :I32 :I64 :F32 :F64)
+Q5 ok   :foreign :f64 → memoryview('d'), shared both ways (b[1] = 3.0d0)
+Q5 ok   :lisp buffer is NOT shareable on ABCL: write inside with-buffer-pointer not seen through the pointer (saw 0) — copy semantics
+Q5 ok   py-buffer direction: array('d') (format "d", 4 items) as a :foreign buffer, shared both ways
+Q5 ok   after release the exporter can resize again
+WARNING: A static buffer was garbage-collected without RELEASE; freed by its finalizer
+WARNING: A foreign buffer was garbage-collected without RELEASE; freed by its finalizer
+Q5 ok   (info) :foreign f64 buffer-ref: 2.62 us/element

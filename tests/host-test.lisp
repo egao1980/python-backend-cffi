@@ -154,3 +154,89 @@
       (let ((ran nil))
         (with-capabilities (:pinned-views) (setf ran t))
         (ok (not ran) "a capability gate skips its body on the null host")))))
+
+;;; Attach / detach of foreign threads (ABCL keeps one JVM thread per Python
+;;; thread): a host that attaches Python's threads on their first callback
+;;; gets one detach per thread when Python ends it.
+
+(defclass attach-counting-mixin ()
+  ((main :initarg :main :reader counting-main)
+   (lock :initform (bt2:make-lock) :reader counting-lock)
+   (attached :initform (make-hash-table) :reader counting-attached)
+   (detaches :initform 0 :accessor counting-detaches)))
+
+(defun native-thread-id ()
+  "The OS thread of the caller, without calling Python (the detach callback runs
+while Python tears the thread down)."
+  #-windows (cffi:pointer-address (cffi:foreign-funcall "pthread_self" :pointer))
+  #+windows (cffi:foreign-funcall "GetCurrentThreadId" :uint32))
+
+(defmethod py:host-attach-callback-thread ((host attach-counting-mixin))
+  (let ((id (native-thread-id)))
+    (unless (eql id (counting-main host))
+      (bt2:with-lock-held ((counting-lock host))
+        (unless (gethash id (counting-attached host))
+          (setf (gethash id (counting-attached host)) t))))))
+
+(defmethod py:host-detach-callback-thread ((host attach-counting-mixin))
+  (bt2:with-lock-held ((counting-lock host))
+    (incf (counting-detaches host))))
+
+(defun attach-counting-host (main)
+  (make-instance (c2mop:ensure-class (gensym "ATTACH-COUNTING-HOST")
+                                     :direct-superclasses (list (find-class 'attach-counting-mixin)
+                                                                (class-of py:*host*)))
+                 :main main))
+
+(deftest foreign-threads-attach-and-detach
+  (with-python-test
+    (py:py-exec "import threading
+def pbc_attach_run(f, n):
+    out = []
+    ts = [threading.Thread(target=lambda k=k: out.append(f(k) + f(k))) for k in range(n)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    return sorted(out)")
+    (let* ((real py:*host*)
+           (host (attach-counting-host (native-thread-id))))
+      (unwind-protect
+           (progn
+             (setf py:*host* host)       ; global: Python's threads see it
+             (ok (equal (py:py-call "pbc_attach_run" (lambda (k) (* 10 k)) 4) '(0 20 40 60))
+                 "4 Python threads, 2 callbacks each")
+             (ok (= 4 (hash-table-count (counting-attached host))) "attached once per thread")
+             (loop repeat 100
+                   until (= 4 (bt2:with-lock-held ((counting-lock host)) (counting-detaches host)))
+                   do (py:py-exec "import gc; gc.collect()")
+                      (sleep 0.02))
+             (ok (= 4 (counting-detaches host))
+                 (format nil "one detach per thread as Python ended it (~D)" (counting-detaches host))))
+        (setf py:*host* real)))))
+
+;;; A host-level failure at the boundary (ABCL: a Java StackOverflowError)
+;;; becomes lisp.LispError in Python and that condition in the Lisp caller.
+
+(defclass failing-boundary-host (py:python-host)
+  ((condition :initarg :condition :reader failing-condition)))
+
+(defmethod py:host-call-stopping-exits ((host failing-boundary-host) function)
+  (declare (ignore function))
+  (values nil :error (failing-condition host)))
+
+(deftest host-failure-at-the-boundary
+  (with-python-test
+    (py:py-exec "def pbc_fail_apply(f):
+    try:
+        return f()
+    except Exception as e:
+        return type(e).__name__
+def pbc_apply_raw(f):
+    return f()")
+    (let* ((failure (make-condition 'simple-error :format-control "host stack overflow"))
+           (py:*host* (make-instance 'failing-boundary-host :condition failure)))
+      (ok (equal (py:py-call "pbc_fail_apply" (lambda () :never)) "LispError")
+          "Python sees lisp.LispError")
+      (ok (eq (handler-case (py:py-call "pbc_apply_raw" (lambda () :never))
+                (error (c) c))
+              failure)
+          "the Lisp caller gets the host's condition, EQ"))))

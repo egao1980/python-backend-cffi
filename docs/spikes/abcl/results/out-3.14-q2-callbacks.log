@@ -1,0 +1,18 @@
+; cl-repo: dependencies from cl-repo.lock (16 packages)
+Armed Bear Common Lisp 1.9.3
+Java 27.0.1.1 Homebrew
+OpenJDK 64-Bit Server VM
+Low-level initialization completed in 0.064 seconds.
+Startup completed in 0.3 seconds.
+Q2 ok   (info) baseline: 20000 x 2 cffi downcalls from Lisp: 9.3 us/pair
+Q2 ok   callback on the calling thread: lisp_add(1,2,3) = 6
+Q2 ok   20000 callbacks on the calling thread: 0.36 s (18.1 us/call)
+Q2 ok   4 Python threads x 5000 callbacks: results right, 1.60 s (80.0 us/call)
+Q2 ok   (info) distinct Java Thread objects seen during 200 instrumented foreign-thread calls: 200
+Q2 ok   (info) distinct (Java name | bt name) pairs: 200, e.g. Thread-183 | bt:Thread-183; Thread-216 | bt:Thread-216; Thread-1081 | bt:Thread-1081
+Q2 ok   detach=false: 4 Python threads x 5000 callbacks: 0.57 s (28.3 us/call)
+Q2 ok   detach=false: distinct Java threads over 200 instrumented calls: 4; py-attached | bt:py-attached x200
+Q2 ok   detach=false without a hook LEAKS: attached Java threads alive after the Python threads exited: 4
+Q2 ok   detach hook: attached threads after 4 more Python threads ran and exited: 4 (only the 4 earlier ones)
+Q2 ok   bt thread → Python → Lisp callback: 42
+Q2 ok   (info) JNA version NIL

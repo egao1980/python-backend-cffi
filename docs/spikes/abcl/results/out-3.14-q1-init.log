@@ -1,0 +1,22 @@
+; cl-repo: dependencies from cl-repo.lock (16 packages)
+Armed Bear Common Lisp 1.9.3
+Java 27.0.1.1 Homebrew
+OpenJDK 64-Bit Server VM
+Low-level initialization completed in 0.064 seconds.
+Startup completed in 0.287 seconds.
+Q1 ok   libpython loaded: /Users/nikolaimatiushev/.local/share/uv/python/cpython-3.14.10-macos-aarch64-none/lib/libpython3.14.dylib
+Q1 ok   initialized via PEP-741: 3.14.10 (main, Oct 26 2026, 13:59:48) [Clang 23.1.3 ]
+Q1 ok   PyRun_SimpleString
+Q1 ok   PyRun_String eval → 45
+Q1 ok   inf/nan arithmetic in Python without masking
+Q1 ok   float('1e400') parse
+Q1 ok   plain division
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+ZeroDivisionError: division by zero
+Q1 ok   1.0/0.0 → ZeroDivisionError (software check, no SIGFPE)
+Q1 ok   float-features:with-float-traps-masked on ABCL expands to: (LET ((#:PREVIOUS20038 (EXTENSIONS:GET-FLOATING-POINT-MODES))) (UNWIND-PROTECT (PROGN (EXTENSIONS:SET-FLOATING-POINT-MODES :TRAPS (QUOTE (:OVERFLOW :UNDERFLOW))) NIL (FOO)) (APPLY (FUNCTION EXTENSIONS:SET-FLOATING-POINT-MODES) #:PREVIOUS20038)))
+Q1 ok   Lisp side after Python ran: (/ 1d0 0d0) → #.DOUBLE-FLOAT-POSITIVE-INFINITY
+Q1 ok   Lisp side: (* most-positive-double-float 2) → #.DOUBLE-FLOAT-POSITIVE-INFINITY
+Q1 ok   ABCL default float modes: (:TRAPS (:OVERFLOW :UNDERFLOW))
+Q1 ok   (info) inside with-float-traps-masked t: modes (:TRAPS (:OVERFLOW :UNDERFLOW)), overflow → #.DOUBLE-FLOAT-POSITIVE-INFINITY

@@ -15,7 +15,7 @@
 non-local exit was stopped, :NO-EXIT when THUNK returned."
   (multiple-value-bind (value stopped state)
       (py:host-call-stopping-exits py:*host* (lambda () (funcall thunk) :no-exit))
-    (if stopped
+    (if (eq stopped :exit)
         (list (py::%make-pending-exit state))
         value)))
 

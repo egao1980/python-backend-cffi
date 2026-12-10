@@ -169,6 +169,8 @@
    #:host-thread-stack-bounds
    #:host-make-thread
    #:host-finalizer-thread-p
+   #:host-attach-callback-thread
+   #:host-detach-callback-thread
    #:host-call-stopping-exits
    #:host-exit-live-p
    #:host-resume-exit
