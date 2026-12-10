@@ -724,6 +724,44 @@ Local matrix (macOS arm64, SBCL 2.6.11, one process each, sequential,
 3.15t: All 4 tests passed; Python 3.15.2 (PYTHON-3.15T)
 ```
 
+CI, PR #31 (merged, 9804df6), run 48524757873: all 10 test legs green (ubuntu × 3.13 / 3.14 / 3.15 /
+3.14t / 3.15t; ubuntu / macOS self-hosted / windows on 3.14; windows 3.14t; newest SBCL).
+
+Publish run 48525207324:
+
+```
+$ cl-repo info python-backend-cffi:0.2.0
+Image Index for egao1980/cl-systems/python-backend-cffi:0.2.0
+  org.opencontainers.image.version: 0.2.0
+  dev.common-lisp.system.provides: python-backend-cffi,python-backend-cffi/async
+```
+
+Consumer smoke (scratch dir outside the workspace; `pbc-smoke.asd` with `:python-requirements`
+numpy + `:cffi-python`, depends on `python-backend-cffi/async`; `cl-repo test`, registry only;
+lock: python-backend-cffi 0.2.0, asdf-python 0.4.2, event-protocol 0.7.0, cl-stack-executors
+0.2.0, blackbird 0.5.2, buffer-protocol 0.2.0). First start in the venv:
+`numpy wrapped in 0.92 s; cache HIT 0, MISS 1`. Second start:
+
+```
+python-backend-cffi 0.2.0, Python 3.15.2 (PYTHON-3.15)
+from ~/.local/share/cl-repository/systems/python-backend-cffi/0.2.0/
+Counter from Python: ("Counter" 42) ok
+back as the CLOS object: PBC-SMOKE::COUNTER ok
+numpy over with-python-view: 8.0d0 ok
+Lisp sees numpy's write: 2.0d0 ok
+pins left: 0 ok
+await 20 levels deep (pool of 16): 3 ok
+numpy wrapped in 0.02 s; cache HIT 1, MISS 0, STALE 0, WRITE-FAILED 0
+numpy via the wrapper: 6 ok
+smoke: all ok
+```
+
+- `np.sum` returns `np.int64`, a `python-object` (only exact builtin types convert); the smoke
+  calls `int` on it.
+- First `cl-repo test` with no lock and 0.1.2 installed failed: the image loaded 0.1.2's fasls,
+  then compiled 0.2.0 (struct layout clash). Second run passes. Client bug:
+  egao1980/cl-repository#400.
+
 ## What D1 (docs) needs, 0.2.0
 
 As for 0.1.1 above, plus:
