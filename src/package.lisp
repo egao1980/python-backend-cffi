@@ -39,6 +39,39 @@
    #:py-call
    #:py-attr
    #:py-method
+   ;; object protocol (P3)
+   #:py-funcall
+   #:py-apply
+   #:py-item
+   #:py-delete-item
+   #:py-length
+   #:py-contains
+   #:py-str
+   #:py-repr
+   #:py-hash
+   #:py-true-p
+   #:py-isinstance
+   #:py-type
+   #:py-dir
+   #:py-compare
+   #:py-equal
+   #:py-operator
+   #:py+ #:py- #:py* #:py/ #:py// #:py% #:py** #:py-neg #:py-abs
+   #:*python-print-length*
+   ;; iteration, context managers
+   #:py-iterator
+   #:do-python
+   #:py-generator
+   #:with-python-context
+   #:call-with-python-context
+   ;; zero-copy buffers
+   #:py-buffer
+   #:py-buffer-shape
+   #:py-buffer-strides
+   #:py-buffer-format
+   #:py-memoryview
+   #:copy-buffer
+   #:use-octets
    ;; Python calls Lisp
    #:py-function
    #:py-proxy
@@ -79,6 +112,16 @@
    #:lisp-value-not-convertible-value
    #:lisp-exit-lost
    #:lisp-exit-lost-exit
+   #:python-buffer-error
+   #:python-buffer-not-contiguous
+   #:python-buffer-not-contiguous-shape
+   #:python-buffer-not-contiguous-strides
+   #:python-buffer-format-unsupported
+   #:python-buffer-format-unsupported-format
+   #:python-buffer-format-unsupported-itemsize
+   #:python-buffer-movable
+   #:python-buffer-movable-buffer
+   #:python-buffer-shape-mismatch
    #:python-error
    #:python-error-type-name
    #:python-error-message

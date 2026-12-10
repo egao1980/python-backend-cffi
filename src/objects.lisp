@@ -49,12 +49,4 @@ so its finalizer can't queue the decref meanwhile."
     (unwind-protect (%string-result (%py-type-get-fully-qualified-name type))
       (%py-decref type))))
 
-;; P3 replaces this with repr.
-(defmethod print-object ((object python-object) stream)
-  (print-unreadable-object (object stream :type t :identity t)
-    (let ((pointer (slot-value object 'pointer)))
-      (cond ((null pointer) (write-string "released" stream))
-            ((not (python-running-p)) (write-string "stale" stream))
-            (t (write-string (handler-case (with-python (%type-name pointer))
-                               (python-backend-error () "?"))
-                             stream))))))
+;; PRINT-OBJECT (a bounded repr): protocol.lisp.

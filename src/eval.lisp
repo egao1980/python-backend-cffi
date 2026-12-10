@@ -155,15 +155,19 @@ or a module, then attributes / submodules after each dot."
               prefix (format nil "~A.~A" prefix part))))))
 
 (defun %object-ref (designator)
-  "New reference for DESIGNATOR: a PYTHON-OBJECT, or a name string."
-  (etypecase designator
-    (python-object (lisp-to-python designator))
-    (string (%resolve-name designator))))
+  "New reference for DESIGNATOR: a PYTHON-OBJECT, a name string, or any other
+Lisp value (converted)."
+  (typecase designator
+    (string (%resolve-name designator))
+    (t (lisp-to-python designator))))
 
 ;;; Calls
 
 (defun %keyword-name (keyword)
-  (substitute #\_ #\- (string-downcase (symbol-name keyword))))
+  "Python keyword name: :max-size → \"max_size\"; a string stays as it is."
+  (if (stringp keyword)
+      keyword
+      (substitute #\_ #\- (string-downcase (symbol-name keyword)))))
 
 (defun %split-arguments (arguments)
   "→ positional list, keyword plist. Keywords start at the first keyword

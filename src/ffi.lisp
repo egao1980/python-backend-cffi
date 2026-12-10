@@ -190,3 +190,51 @@
   (slot :int) (pfunc :pointer))
 (cffi:defcstruct py-method-def
   (name :pointer) (meth :pointer) (flags :int) (doc :pointer))
+
+;;; P3: object protocol
+(defpyfun "PyObject_GetItem" %py-object-get-item :pointer (o :pointer) (key :pointer))
+(defpyfun "PyObject_SetItem" %py-object-set-item :int (o :pointer) (key :pointer) (v :pointer))
+(defpyfun "PyObject_DelItem" %py-object-del-item :int (o :pointer) (key :pointer))
+(defpyfun "PyObject_Size" %py-object-size :ssize (o :pointer))
+(defpyfun "PySequence_Contains" %py-sequence-contains :int (o :pointer) (item :pointer))
+(defpyfun "PyObject_Hash" %py-object-hash :ssize (o :pointer))
+(defpyfun "PyObject_RichCompare" %py-object-rich-compare :pointer (a :pointer) (b :pointer) (op :int))
+(defpyfun "PyObject_RichCompareBool" %py-object-rich-compare-bool :int (a :pointer) (b :pointer) (op :int))
+(defpyfun "PyObject_IsTrue" %py-object-is-true :int (o :pointer))
+(defpyfun "PyObject_IsInstance" %py-object-is-instance :int (o :pointer) (class :pointer))
+(defpyfun "PyObject_Dir" %py-object-dir :pointer (o :pointer))
+(defpyfun "PyIter_Next" %py-iter-next :pointer (iterator :pointer))
+(defpydata "PyExc_RuntimeError" %py-exc-runtime-error-cell)
+(defpydata "PyExc_BufferError" %py-exc-buffer-error-cell)
+(defpydata "PyExc_ValueError" %py-exc-value-error-cell)
+
+;;; P3: buffers (Py_buffer is part of the stable ABI since 3.11)
+(defpyfun "PyObject_GetBuffer" %py-object-get-buffer :int (o :pointer) (view :pointer) (flags :int))
+(defpyfun "PyBuffer_Release" %py-buffer-release :void (view :pointer))
+(defpyfun "PyBuffer_IsContiguous" %py-buffer-is-contiguous :int (view :pointer) (order :char))
+(defpyfun "PyBuffer_ToContiguous" %py-buffer-to-contiguous :int (buf :pointer) (view :pointer) (len :ssize) (order :char))
+(defpyfun "PyMemoryView_FromObject" %py-memoryview-from-object :pointer (o :pointer))
+
+(cffi:defcstruct py-buffer
+  (buf :pointer) (obj :pointer) (len :ssize) (itemsize :ssize) (readonly :int) (ndim :int)
+  (format :pointer) (shape :pointer) (strides :pointer) (suboffsets :pointer) (internal :pointer))
+
+;;; pybuffer.h request flags
+(defconstant +pybuf-writable+ #x0001)
+(defconstant +pybuf-format+ #x0004)
+(defconstant +pybuf-nd+ #x0008)
+(defconstant +pybuf-strides+ (logior #x0010 +pybuf-nd+))
+(defconstant +pybuf-records-ro+ (logior +pybuf-strides+ +pybuf-format+))
+
+;;; typeslots.h, P3
+(defconstant +py-bf-getbuffer+ 1)
+(defconstant +py-bf-releasebuffer+ 2)
+(defconstant +py-tp-iternext+ 63)
+
+;;; Rich comparison ops (object.h)
+(defconstant +py-lt+ 0)
+(defconstant +py-le+ 1)
+(defconstant +py-eq+ 2)
+(defconstant +py-ne+ 3)
+(defconstant +py-gt+ 4)
+(defconstant +py-ge+ 5)

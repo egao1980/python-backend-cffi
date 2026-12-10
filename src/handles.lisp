@@ -23,12 +23,21 @@
       id)))
 
 (defun %release-handle (id)
-  "Drop one count of handle ID; the entry goes at zero."
-  (bt2:with-lock-held (*handle-lock*)
-    (let ((entry (gethash id *handles*)))
-      (when (and entry (zerop (decf (cdr entry))))
-        (remhash id *handles*)
-        (remhash (car entry) *handle-ids*)))))
+  "Drop one count of handle ID; the entry goes at zero. → the object when its
+entry went, else NIL."
+  (let ((gone (bt2:with-lock-held (*handle-lock*)
+                (let ((entry (gethash id *handles*)))
+                  (when (and entry (zerop (decf (cdr entry))))
+                    (remhash id *handles*)
+                    (remhash (car entry) *handle-ids*)
+                    entry)))))
+    (when gone
+      (%handle-released (car gone))
+      (car gone))))
+
+(defgeneric %handle-released (object)
+  (:documentation "OBJECT's last proxy is gone. Runs in tp_dealloc: no Python calls.")
+  (:method ((object t)) nil))
 
 (defun %handle-object (id)
   "→ the object of handle ID, found-p."
@@ -46,11 +55,15 @@
 (defvar *function-proxy-type* nil "lisp.Function (callable lisp.Object).")
 (defvar *lisp-error-class* nil "lisp.LispError.")
 (defvar *lisp-unwind-class* nil "lisp.LispUnwind.")
+(defvar *iterator-proxy-type* nil "lisp.Iterator (a Lisp closure as a Python iterator).")
+(defvar *buffer-proxy-type* nil "lisp.Buffer (exports a stack buffer's memory).")
 
 (defun %proxy-type-p (type)
   (and *proxy-type*
        (or (cffi:pointer-eq type *proxy-type*)
-           (cffi:pointer-eq type *function-proxy-type*))))
+           (cffi:pointer-eq type *function-proxy-type*)
+           (cffi:pointer-eq type *iterator-proxy-type*)
+           (cffi:pointer-eq type *buffer-proxy-type*))))
 
 (defun %proxy-pointer-p (pointer)
   "True when POINTER is a lisp.Object. Under the GIL."
