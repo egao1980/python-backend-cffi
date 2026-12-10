@@ -11,7 +11,7 @@ promises. SBCL only (x86-64, arm64). Alpha: the API may still change.
   :defsystem-depends-on ("python-backend-cffi")       ; brings asdf-python
   :depends-on ("python-backend-cffi" "python-backend-cffi/async" "buffer-protocol")
   :components ((:python-requirements "python" :packages ("numpy>=2"))
-               (:cffi-python "python")
+               (:cffi-python "python-cffi")              ; starts Python in that venv
                (:file "analysis")))
 ```
 
@@ -58,7 +58,7 @@ Python needs the `libpython3.x` package.
 
 `(:cffi-python "name" :from "python")` starts Python at load in the venv of
 the system's `:python-requirements` component `:from` (default: the first
-one). It loads after that component, so `:serial` is not needed. From the
+one). It needs a name of its own (ASDF wants distinct names). It loads after that component, so `:serial` is not needed. From the
 REPL: `(py:start-python venv)` with an asdf-python venv name or path (`nil`
 = the default venv, made when missing).
 
@@ -539,7 +539,7 @@ Linux × 3.13, 3.14, 3.15, 3.14t, 3.15t.
 
 ## OCI
 
-`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.1.0` (provides
+`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.1.1` (provides
 `python-backend-cffi` and `python-backend-cffi/async`).
 
 ## License

@@ -161,3 +161,29 @@
   (dolist (package '("PYTHON-BACKEND-CFFI" "PYTHON-BACKEND-CFFI/ASYNC"))
     (let ((missing (undocumented package)))
       (ok (null missing) (format nil "~A: no docstring for ~S" package missing)))))
+
+;;; The README's first code block (the consumer .asd) defines a system.
+
+(defun readme-first-lisp-form ()
+  (with-open-file (s (asdf:system-relative-pathname "python-backend-cffi" "README.md"))
+    (loop for line = (read-line s nil)
+          until (or (null line) (string= line "```lisp")))
+    (let ((*package* (find-package '#:asdf-user)))
+      (read s))))
+
+(deftest readme-asd-example
+  (let ((form (readme-first-lisp-form)))
+    (ok (eq (first form) 'asdf:defsystem))
+    (unwind-protect
+         ;; Already loaded: drop :defsystem-depends-on; give it a directory.
+         (let ((system (eval `(asdf:defsystem ,(second form)
+                                :pathname ,(uiop:temporary-directory)
+                                ,@(loop for (k v) on (cddr form) by #'cddr
+                                        unless (eq k :defsystem-depends-on) append (list k v))))))
+           (ok (typep system 'asdf:system) "the example defines a system")
+           (ok (asdf:find-component system "python-cffi"))
+           (ok (equal (asdf:component-name
+                       (py:cffi-python-source (asdf:find-component system "python-cffi")))
+                      "python")
+               ":cffi-python uses the requirements' venv"))
+      (asdf:clear-system (second form)))))
