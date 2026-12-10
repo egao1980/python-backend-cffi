@@ -182,6 +182,11 @@
                                         unless (eq k :defsystem-depends-on) append (list k v))))))
            (ok (typep system 'asdf:system) "the example defines a system")
            (ok (asdf:find-component system "python-cffi"))
+           (ok (member (asdf:find-component system "python-cffi")
+                       (asdf:component-sideway-dependencies
+                        (asdf:find-component system "analysis"))
+                       :test (lambda (c name) (equal (asdf:component-name c) name)))
+               "the file that calls Python waits for :cffi-python")
            (ok (equal (asdf:component-name
                        (py:cffi-python-source (asdf:find-component system "python-cffi")))
                       "python")
