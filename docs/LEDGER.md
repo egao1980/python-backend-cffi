@@ -1079,3 +1079,33 @@ SBCL on the final tree, 3.14: 955 checks, all 4 suites passed.
   only, `ros -L <lisp>/<version>`, never `ros use`.
 - The exits guard pattern (`ccl-exits-test`): kinds × value counts, nested, 300 in a row,
   a dead target; messages name the Lisp version and the sources to compare.
+
+## Release 0.4.0 (2026-12-10)
+
+- PR #39 merged on green (run 48546000274: 13 test legs = 10 SBCL + `ccl-linux` 3.14 / 3.14t +
+  `ccl-macos`, plus `newest-sbcl-version`). Closed #36.
+- Publish run 48546725006 green. `cl-repo info python-backend-cffi:0.4.0`: provides
+  `python-backend-cffi,python-backend-cffi/core,python-backend-cffi/sbcl,python-backend-cffi/ccl,python-backend-cffi/no-host,python-backend-cffi/async`;
+  depends-on versioned `cffi@>=0.24.1.1`.
+- Registry consumer on CCL 1.14 arm64 (fresh scratch dir, the 0.3.0 smoke with
+  `(:version "python-backend-cffi" "0.4.0")`; `with-python-view` takes `copy-buffer` on
+  CCL). First run failed: 0.3.0 was loaded for `:defsystem-depends-on` before 0.4.0 was
+  resolved and stopped with the no-host error, so no lock and a rerun fails the same
+  (cl-repository#400, comment added). After `cl-repo install python-backend-cffi:0.4.0`:
+
+```
+python-backend-cffi 0.4.0, Python 3.15.2 (PYTHON-3.15)
+from ~/.local/share/cl-repository/systems/python-backend-cffi/0.4.0/
+Clozure Common Lisp Version 1.14 (v1.14) darwinarm64, host CCL (:EXACT-EXITS)
+Counter from Python: ("Counter" 42) ok
+back as the CLOS object: PBC-SMOKE::COUNTER ok
+numpy over with-python-view: 8.0D0 ok
+copy path: the Lisp vector is unchanged: 1.0D0 ok
+pins left: 0 ok
+await 20 levels deep (pool of 16): 3 ok
+numpy wrapped in 0.90 s; cache HIT 0, MISS 1, STALE 0, WRITE-FAILED 0
+numpy via the wrapper: 6 ok
+smoke: all ok
+```
+
+Lock: python-backend-cffi 0.4.0, cffi 0.24.1.1, asdf-python 0.4.2.
