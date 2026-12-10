@@ -67,8 +67,8 @@ Python needs the `libpython3.x` package.
 
 `(:cffi-python "name" :from "python")` starts Python at load in the venv of
 the system's `:python-requirements` component `:from` (default: the first
-one). It needs a name of its own (ASDF wants distinct names). It loads after that component, so `:serial` is not needed. From the
-REPL: `(py:start-python venv)` with an asdf-python venv name or path (`nil`
+one). It needs a name of its own (ASDF wants distinct names). It loads
+after that component, so `:serial` is not needed. From the REPL: `(py:start-python venv)` with an asdf-python venv name or path (`nil`
 = the default venv, made when missing).
 
 ## Python versions
@@ -329,6 +329,160 @@ Lifetimes:
 
 The four errors are `python-buffer-error`.
 
+## Modules as packages
+
+```lisp
+(py:define-python-module "math" :package "PY-MATH" :functions ("sqrt" "pi"))
+(py-math:sqrt 16)                                ; → 4.0d0
+(py-math:pi)                                     ; → 3.141592653589793d0, read live
+(py:define-python-module "json" :package "PY-JSON" :functions ("dumps"))
+(py-json:dumps (vector 1 2) :sort-keys t)       ; → "[1, 2]"
+```
+
+`(define-python-module module &key package only except prefix reload submodules functions cache)`
+(options literal, not evaluated):
+
+| Option | Does |
+| --- | --- |
+| `:package` | Lisp package (default: the module upcased, `"os.path"` → `OS.PATH`); made when missing, using no other package; symbols exported |
+| `:only`, `:except` | Python names to keep / drop. Default: `__all__`, else names without a leading `_` |
+| `:prefix` | Put before every Lisp name |
+| `:submodules` | Names (`("linalg")`), or `t` for every public submodule, one level; each in `PACKAGE.SUB` |
+| `:reload` | `importlib.reload` before introspection |
+| `:functions` | Python names declared up front: symbols and working stubs exist from load time on |
+| `:cache` | `nil`: skip the module cache for this module (default `t`) |
+
+| Python | Lisp |
+| --- | --- |
+| function | a function, arglist from `inspect.signature`; docstring = signature + `__doc__` |
+| class | a constructor function |
+| anything else | an accessor of no arguments, reading the attribute on each call |
+| `async def` | a function returning a coroutine: `(pa:py-await (my-mod:fetch …))` |
+
+Names are kebab-case (`zip_longest` → `zip-longest`, `getLogger` →
+`get-logger`, `python-name-to-lisp`). Two Python names with one kebab name:
+the second keeps its exact name.
+
+| Python parameter | Lisp |
+| --- | --- |
+| positional, no default | required |
+| default (positional or keyword), keyword-only | `&key` (`(count :start 5)`, not `(count 5)`) |
+| positional-only with default (`f(a, b=2, /)`) | `&optional` |
+| `**kwargs` | `&allow-other-keys` |
+| `*args`, or `&optional` and `&key` together, or no signature (many builtins) | `(required… &rest args)`, read as `py-call` reads arguments |
+
+Keywords go back by their Python names (`:max-items` → `maxItems`).
+
+When introspection runs: the macro expands to an `eval-when` call holding
+only the options, so a fasl never carries one machine's module contents. The
+call makes the package and the `:functions` stubs, then defines the wrappers
+from the live module when Python runs: right away (at load, or at compile
+time if the compiling image runs Python), else at `start-python`. The
+trade-off: code compiled before introspection can only name the
+`:functions` symbols (the reader needs them). So list every name you call
+from compiled code in `:functions`, as above; those work before
+introspection and get their exact arglist after it.
+
+Module cache: the compiled wrappers go into a cache fasl under the venv's
+`.asdf-python/python-backend-cffi/modules/`, one per package, options,
+module version and files (mtimes, sizes), Python build, library and SBCL
+version. Later starts load it after a key check; a stale or unreadable file
+means live introspection, silently, and a new file. `*module-cache*`: `t`
+(default), a directory, or `nil` (off). `:reload` never uses it, nor does a
+module made at run time (no file, not built in).
+
+numpy, 3.14 and 3.14t alike:
+
+| Machine | Live | From the cache |
+| --- | --- | --- |
+| Apple M-series | 0.25–0.30 s (first time up to 0.07 s more: writes ~1.5 MB) | 0.01 s |
+| GitHub Linux runner | 0.9–1.0 s | 0.01 s |
+| GitHub Windows runner | 0.7–1.3 s | 0.02–0.03 s |
+
+A module that does not import signals `python-module-not-found`. Restarts:
+`install-python-package` (optional requirement; installs into the running
+venv through asdf-python, then imports again), `asdf:retry`, `continue`
+(skip the definition).
+
+## Python classes from Lisp
+
+```lisp
+(py:define-python-class bag ("collections.abc.Sized")
+  (:doc "A bag of items.")
+  (__init__ (self &rest items) (setf (py:py-attr self "items") items))
+  (__len__ (self) (py:py-length (py:py-attr self "items" :raw t)))
+  (add (self x) (py:py-method (py:py-attr self "items" :raw t) "append" x) self)
+  (:property size (self) (py:py-length self)))
+
+(py:define-python-class counted-bag (bag)
+  (add (self x)
+    (py:py-method (py:py-super 'counted-bag self) "add" x)))
+
+(py:py-length (bag 1 2 3))                        ; → 3; BAG is the constructor
+(py:py-make-class "Square" '()                    ; the function form
+  :methods (list (list "area" (lambda (self) (expt (py:py-attr self "side") 2)))))
+```
+
+| Function | Does |
+| --- | --- |
+| `(py-make-class name bases &key methods attributes doc metaclass module)` | A class by `types.new_class` (the bases' metaclass applies). `methods`: `((name callable &key kind setter) …)`; `attributes`: plist or alist |
+| `(define-python-class name (bases…) items…)` | The class `Name` (or `(:name "…")`) and the constructor function `name`. Items: `(method (self …) body…)`, `(:static / :class / :abstract / :property method (…) body…)`, `(:value method form)`, `(:attribute name form)`, `(:doc …)`, `(:module …)`, `(:metaclass form)`. Made when Python runs |
+| `(find-python-class name)` | The class object of a `define-python-class` |
+| `(py-super class self)` | `super(class, self)` (zero-argument `super()` can't work) |
+
+- Methods are Python functions calling the Lisp function, so they bind:
+  `self` comes first, as a `python-object`.
+- Kinds: `:method` (default), `:static`, `:class`, `:property` (`:setter`),
+  `:abstract`.
+- Dunder methods work. `__init__`'s value is dropped; NIL from comparisons,
+  `__bool__` and `__contains__` is `False`.
+- An `async def` method: a `py-async-function` result in `methods`.
+- Instances are ordinary Python objects: `isinstance` works, they round-trip
+  as the same object.
+
+## CLOS classes as Python types
+
+```lisp
+(defclass account ()
+  ((owner :initarg :owner :accessor account-owner)
+   (balance :initarg :balance :initform 0 :accessor account-balance)))
+(defgeneric deposit (account amount)
+  (:method ((a account) amount) (incf (account-balance a) amount)))
+
+(py:py-export-class 'account :methods '(deposit))  ; before or after start-python
+```
+
+```python
+import lisp
+from lisp.types import Account
+a = Account(owner="ann")    # make-instance 'account :owner "ann"
+a.deposit(10)               # (deposit a 10)
+a.balance += 5              # through the accessors
+isinstance(a, lisp.Object)  # True
+```
+
+`(py-export-class class &key name module methods slots doc)`: instances of
+`class` and its subclasses then cross as the type `name` (default
+`account` → `Account`) in `module` (default `lisp.types`).
+`(find-python-type class)` gives the type.
+
+- Bases: the nearest exported classes in the class precedence list, else
+  `lisp.Object`. Diamonds work; when C3 refuses, `python-type-mro-conflict`.
+- Slots: attributes (`x-pos` → `x_pos`), read and written through the slot's
+  reader / writer when it has one, looked up at each access. Unbound →
+  `AttributeError`; `del` → `slot-makunbound`. `:slots`: a list hides the rest.
+- `:methods`: generic function names, or `(python-name gf &key kind)` with
+  `:kind :property`. Looked up at each call; dunders work (`("__lt__" less)`).
+- `T(**kw)` → `make-instance` with `:kw` initargs; positional → `TypeError`.
+- `repr` from `print-object`; `==` and `hash` by identity; back as the `eq`
+  object. `py-proxy` still gives a plain `lisp.Object`.
+- `defclass` again: bases follow; slots and methods are read at access time.
+- Python subclasses: in Lisp the instance is the CLOS object (generic
+  functions see the Lisp class only). While Python holds it, it goes back to
+  Python as the same Python object, with its attributes and overrides; once
+  Python drops it, as the exported type. A subclass with other constructor
+  arguments overrides `__new__` and calls `super().__new__(cls, **initargs)`.
+
 ## Async
 
 A separate system, `python-backend-cffi/async` (package
@@ -437,155 +591,6 @@ functions are wrapped as in the core.
 | `:promise` | a stack promise (`py-promise`) |
 | `:coroutine` | the coroutine, as `define-python-module` |
 
-## Modules as packages
-
-```lisp
-(py:define-python-module "math" :package "PY-MATH" :functions ("sqrt" "pi"))
-(py-math:sqrt 16)                                ; → 4.0d0
-(py-math:pi)                                     ; → 3.141592653589793d0, read live
-(py:define-python-module "json" :package "PY-JSON" :functions ("dumps"))
-(py-json:dumps (vector 1 2) :sort-keys t)       ; → "[1, 2]"
-```
-
-`(define-python-module module &key package only except prefix reload submodules functions cache)`
-(options literal, not evaluated):
-
-| Option | Does |
-| --- | --- |
-| `:package` | Lisp package (default: the module upcased, `"os.path"` → `OS.PATH`); made when missing, using no other package; symbols exported |
-| `:only`, `:except` | Python names to keep / drop. Default: `__all__`, else names without a leading `_` |
-| `:prefix` | Put before every Lisp name |
-| `:submodules` | Names (`("linalg")`), or `t` for every public submodule, one level; each in `PACKAGE.SUB` |
-| `:reload` | `importlib.reload` before introspection |
-| `:functions` | Python names declared up front: symbols and working stubs exist from load time on |
-| `:cache` | `nil`: skip the module cache for this module (default `t`) |
-
-| Python | Lisp |
-| --- | --- |
-| function | a function, arglist from `inspect.signature`; docstring = signature + `__doc__` |
-| class | a constructor function |
-| anything else | an accessor of no arguments, reading the attribute on each call |
-| `async def` | a function returning a coroutine: `(pa:py-await (my-mod:fetch …))` |
-
-Names are kebab-case (`zip_longest` → `zip-longest`, `getLogger` →
-`get-logger`, `python-name-to-lisp`). Two Python names with one kebab name:
-the second keeps its exact name.
-
-| Python parameter | Lisp |
-| --- | --- |
-| positional, no default | required |
-| default (positional or keyword), keyword-only | `&key` (`(count :start 5)`, not `(count 5)`) |
-| positional-only with default (`f(a, b=2, /)`) | `&optional` |
-| `**kwargs` | `&allow-other-keys` |
-| `*args`, or `&optional` and `&key` together, or no signature (many builtins) | `(required… &rest args)`, read as `py-call` reads arguments |
-
-Keywords go back by their Python names (`:max-items` → `maxItems`).
-
-When introspection runs: the macro expands to an `eval-when` call holding
-only the options, so a fasl never carries one machine's module contents. The
-call makes the package and the `:functions` stubs, then defines the wrappers
-from the live module when Python runs: right away (at load, or at compile
-time if the compiling image runs Python), else at `start-python`. The
-trade-off: code compiled before introspection can only name the
-`:functions` symbols (the reader needs them). So list every name you call
-from compiled code in `:functions`, as above; those work before
-introspection and get their exact arglist after it.
-
-Module cache: the compiled wrappers go into a cache fasl under the venv's
-`.asdf-python/python-backend-cffi/modules/`, one per package, options,
-module version and files (mtimes, sizes), Python build, library and SBCL
-version. Later starts load it after a key check; a stale or unreadable file
-means live introspection, silently, and a new file. `*module-cache*`: `t`
-(default), a directory, or `nil` (off). `:reload` never uses it, nor does a
-module made at run time (no file, not built in). numpy on
-3.14 and 3.14t (Apple M-series): wrapping ~0.25–0.30 s live, ~0.01 s from
-the cache, ~0.07 s extra the first time (writes ~1.5 MB). GitHub runners:
-Linux 0.7–1.0 s live → 0.01 s; Windows 0.5–1.3 s live → 0.02–0.03 s.
-
-A module that does not import signals `python-module-not-found`. Restarts:
-`install-python-package` (optional requirement; installs into the running
-venv through asdf-python, then imports again), `asdf:retry`, `continue`
-(skip the definition).
-
-## Python classes from Lisp
-
-```lisp
-(py:define-python-class bag ("collections.abc.Sized")
-  (:doc "A bag of items.")
-  (__init__ (self &rest items) (setf (py:py-attr self "items") items))
-  (__len__ (self) (py:py-length (py:py-attr self "items" :raw t)))
-  (add (self x) (py:py-method (py:py-attr self "items" :raw t) "append" x) self)
-  (:property size (self) (py:py-length self)))
-
-(py:define-python-class counted-bag (bag)
-  (add (self x)
-    (py:py-method (py:py-super 'counted-bag self) "add" x)))
-
-(py:py-length (bag 1 2 3))                        ; → 3; BAG is the constructor
-(py:py-make-class "Square" '()                    ; the function form
-  :methods (list (list "area" (lambda (self) (expt (py:py-attr self "side") 2)))))
-```
-
-| Function | Does |
-| --- | --- |
-| `(py-make-class name bases &key methods attributes doc metaclass module)` | A class by `types.new_class` (the bases' metaclass applies). `methods`: `((name callable &key kind setter) …)`; `attributes`: plist or alist |
-| `(define-python-class name (bases…) items…)` | The class `Name` (or `(:name "…")`) and the constructor function `name`. Items: `(method (self …) body…)`, `(:static / :class / :abstract / :property method (…) body…)`, `(:value method form)`, `(:attribute name form)`, `(:doc …)`, `(:module …)`, `(:metaclass form)`. Made when Python runs |
-| `(find-python-class name)` | The class object of a `define-python-class` |
-| `(py-super class self)` | `super(class, self)` (zero-argument `super()` can't work) |
-
-- Methods are Python functions calling the Lisp function, so they bind:
-  `self` comes first, as a `python-object`.
-- Kinds: `:method` (default), `:static`, `:class`, `:property` (`:setter`),
-  `:abstract`.
-- Dunder methods work. `__init__`'s value is dropped; NIL from comparisons,
-  `__bool__` and `__contains__` is `False`.
-- An `async def` method: a `py-async-function` result in `methods`.
-- Instances are ordinary Python objects: `isinstance` works, they round-trip
-  as the same object.
-
-## CLOS classes as Python types
-
-```lisp
-(defclass account ()
-  ((owner :initarg :owner :accessor account-owner)
-   (balance :initarg :balance :initform 0 :accessor account-balance)))
-(defgeneric deposit (account amount)
-  (:method ((a account) amount) (incf (account-balance a) amount)))
-
-(py:py-export-class 'account :methods '(deposit))  ; before or after start-python
-```
-
-```python
-import lisp
-from lisp.types import Account
-a = Account(owner="ann")    # make-instance 'account :owner "ann"
-a.deposit(10)               # (deposit a 10)
-a.balance += 5              # through the accessors
-isinstance(a, lisp.Object)  # True
-```
-
-`(py-export-class class &key name module methods slots doc)`: instances of
-`class` and its subclasses then cross as the type `name` (default
-`account` → `Account`) in `module` (default `lisp.types`).
-`(find-python-type class)` gives the type.
-
-- Bases: the nearest exported classes in the class precedence list, else
-  `lisp.Object`. Diamonds work; when C3 refuses, `python-type-mro-conflict`.
-- Slots: attributes (`x-pos` → `x_pos`), read and written through the slot's
-  reader / writer when it has one, looked up at each access. Unbound →
-  `AttributeError`; `del` → `slot-makunbound`. `:slots`: a list hides the rest.
-- `:methods`: generic function names, or `(python-name gf &key kind)` with
-  `:kind :property`. Looked up at each call; dunders work (`("__lt__" less)`).
-- `T(**kw)` → `make-instance` with `:kw` initargs; positional → `TypeError`.
-- `repr` from `print-object`; `==` and `hash` by identity; back as the `eq`
-  object. `py-proxy` still gives a plain `lisp.Object`.
-- `defclass` again: bases follow; slots and methods are read at access time.
-- Python subclasses: in Lisp the instance is the CLOS object (generic
-  functions see the Lisp class only). While Python holds it, it goes back to
-  Python as the same Python object, with its attributes and overrides; once
-  Python drops it, as the exported type. A subclass with other constructor
-  arguments overrides `__new__` and calls `super().__new__(cls, **initargs)`.
-
 ## Low level
 
 For extending the library or debugging a start.
@@ -615,9 +620,11 @@ For extending the library or debugging a start.
 | `python-module-not-found` (module, venv, cause) | `define-python-module` | `install-python-package`, `asdf:retry`, `continue` |
 | `python-class-undefined` | `find-python-class` before the class was made | |
 | `python-type-mro-conflict` (class, bases, cause) | `py-export-class`: Python's MRO refuses the bases | `continue` at start |
-| `python-task-cancelled`, `py-await-on-loop-thread`, `asyncio-loop-error` | async | |
+| `python-task-cancelled`, `py-await-on-loop-thread` (awaitable), `asyncio-loop-error` (message) | async | |
+| `python-view-escaped` (buffer, views), a warning | a `with-python-view` scope ends while Python holds exports | |
 
-All are `python-backend-error`. Restart names match asdf-python and
+All but the warning are `python-backend-error`. Readers are named
+`<condition>-<slot>` (`python-error-message`). Restart names match asdf-python and
 python-backend-py4cl2 (`python-running-elsewhere`, `restart-python`).
 
 ## Interop
@@ -648,7 +655,8 @@ python-backend-py4cl2 (`python-running-elsewhere`, `restart-python`).
 - Python code that catches `lisp.LispUnwind` (a bare `except BaseException`)
   drops the Lisp exit.
 - Wrapping a large module costs time at its first start in a venv (numpy
-  ~0.3 s); later starts load the module cache (~0.01 s).
+  0.3 s on Apple M-series, ~1 s on GitHub runners); later starts load the
+  module cache (0.01–0.03 s).
 - Windows keeps extension DLLs (numpy's `.pyd`) locked until the process
   exits: a venv can't be deleted from the image that used it.
 
@@ -671,7 +679,7 @@ non-local exits; its failures name the SBCL version).
 
 ## OCI
 
-`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.1.2` (provides
+`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.2.0` (provides
 `python-backend-cffi` and `python-backend-cffi/async`).
 
 ## License

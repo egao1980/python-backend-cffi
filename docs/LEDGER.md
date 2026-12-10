@@ -685,3 +685,55 @@ cl-repository#398.
 - Tests: `tests/view-test.lisp` (both ways, full GC in the scope, escaped memoryview →
   `ValueError`, revoked exporter → `BufferError`, escaped slice / numpy array kept pinned
   through a full GC then released), `readme-pinned-view`.
+
+## Release 0.2.0 (2026-12-10)
+
+Lanes merged since 0.1.2: #25 (CI legs, unwind self-test), #26 (pinned views), #27 (CLOS types),
+#28 (async pool, async module wrappers), #30 (module cache).
+
+Consistency pass:
+
+- README: Async moved after the module and class sections (it uses `define-python-module`);
+  cache numbers in one table, matching the CI numbers above; Limits and the cache table agree
+  (0.3 s Apple, ~1 s GitHub runners live; 0.01–0.03 s cached); a merge-joined line rewrapped.
+- Conditions table: `python-view-escaped` (a warning, so not a `python-backend-error`), slots of
+  the async conditions, a line on reader names.
+- `.asd`: every file listed; new core tests before `tests/async/`, `final-test` last; `:provides`
+  both systems. asdf-python stays 0.4.1 (0.4.2 only renames asdf-python's own restart; nothing
+  here uses it); buffer-protocol 0.2.0 has every symbol used.
+
+Lane interactions (`tests/async/interaction-test.lisp`, 3 tests, 20 checks):
+
+- An exported CLOS type whose slot holds a `:lisp` buffer; its methods open `with-python-view`
+  from Python callbacks: full GC inside, a nested view of the same vector, 16 calls from 4 Python
+  threads, numpy in the method; the buffer slot crosses back `eq`; nothing escapes or stays pinned.
+- `define-python-async-module` `:coroutines :promise`: the second definition comes from the cache
+  and still returns promises; awaited 4 levels deep on a 2-worker pool, which grows.
+- Exported instances made in async bodies reach Python as their type and come back `eq`, also
+  3 levels deep; a Lisp promise of an instance awaited in Python.
+- Nothing broke on any version.
+
+Local matrix (macOS arm64, SBCL 2.6.11, one process each, sequential,
+`PYTHON_BACKEND_CFFI_NUMPY=1`), 894 passed checks, no skips:
+
+```
+3.13:  All 4 tests passed; Python 3.13.18 (PYTHON-3.13)
+3.14:  All 4 tests passed; Python 3.14.10 (PYTHON-3.14)
+3.15:  All 4 tests passed; Python 3.15.2 (PYTHON-3.15)
+3.14t: All 4 tests passed; Python 3.14.10 (PYTHON-3.14T)
+3.15t: All 4 tests passed; Python 3.15.2 (PYTHON-3.15T)
+```
+
+## What D1 (docs) needs, 0.2.0
+
+As for 0.1.1 above, plus:
+
+- `python-backend-cffi` 0.2.0 (`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.2.0`).
+- CLOS classes as Python types: `py-export-class` (`from lisp.types import Account`).
+- Pinned views: `with-python-view` shows a `:lisp` vector to Python for a scope.
+- Async: the pool grows for nested awaits (`*async-max-workers*` 256), `call-blocking`,
+  `define-python-async-module` (`:await`, `:promise`, `:coroutine`).
+- Module cache: numpy wrapped in 0.01–0.03 s on later starts (0.3 s Apple, ~1 s GitHub runners
+  live); `*module-cache*`.
+- CI: 10 legs, adds Windows 3.14t and the newest SBCL.
+- Limits: SBCL x86-64 / arm64 only; one interpreter per image, `stop-python` final.
