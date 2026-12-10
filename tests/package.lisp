@@ -87,6 +87,25 @@
          (:skip (skip (second ,state)))
          (t (fail (second ,state)))))))
 
+(defun %capability-gate (needed any body)
+  "Call BODY when the host has every capability in NEEDED (ANY: one of them);
+else an explicit skip naming what is missing."
+  (let ((missing (if any
+                     (and (notany #'py:host-capable-p needed) needed)
+                     (remove-if #'py:host-capable-p needed))))
+    (if missing
+        (skip (format nil "host ~A lacks ~:[~;one of ~]~{~S~^ ~} (has ~S)"
+                      (py:host-name py:*host*) any missing (py:host-capabilities)))
+        (funcall body))))
+
+(defmacro with-capabilities ((&rest capabilities) &body body)
+  "BODY when the host has all of CAPABILITIES, else a skip that says why."
+  `(%capability-gate ',capabilities nil (lambda () ,@body)))
+
+(defmacro with-any-capability ((&rest capabilities) &body body)
+  "BODY when the host has one of CAPABILITIES, else a skip that says why."
+  `(%capability-gate ',capabilities t (lambda () ,@body)))
+
 (defun same-file-p (a b)
   (equal (uiop:truename* (uiop:parse-native-namestring a))
          (uiop:truename* (uiop:parse-native-namestring b))))

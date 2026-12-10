@@ -189,7 +189,9 @@ def pbc_mv_get(mv, i):
         (py:py-release mv)))
     ;; refused / wrong shapes
     (let ((lisp-buffer (stack-buffer:make-buffer 3 :element-type :f64)))
-      (ok (signals (py:py-memoryview lisp-buffer) 'py:python-buffer-movable) ":lisp buffers are refused")
+      (if (py:host-capable-p :stable-lisp-buffers)
+          (skip "host has :stable-lisp-buffers: py-memoryview shares :lisp buffers")
+          (ok (signals (py:py-memoryview lisp-buffer) 'py:python-buffer-movable) ":lisp buffers are refused"))
       (let ((mv (handler-bind ((py:python-buffer-movable
                                  (lambda (c) (declare (ignore c)) (invoke-restart 'py:copy-buffer))))
                   (py:py-memoryview lisp-buffer))))

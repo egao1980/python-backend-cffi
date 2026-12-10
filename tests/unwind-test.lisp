@@ -1,20 +1,23 @@
 (in-package #:python-backend-cffi/tests)
 
-;;; #8: the SBCL internals src/unwind.lisp relies on, checked without Python.
-;;; A fake callback boundary stops a throw / return-from / go and the test
-;;; resumes it, as the real boundary does. A failure here means the running
-;;; SBCL changed its UNWIND routine or %UNWIND: recheck src/unwind.lisp.
+;;; #8: the host's exit internals (HOST-CALL-STOPPING-EXITS, SBCL:
+;;; src/hosts/sbcl.lisp), checked without Python. A fake callback boundary
+;;; stops a throw / return-from / go and the test resumes it, as the real
+;;; boundary does. A failure here means the running Lisp changed the internals
+;;; the host reads (SBCL: its UNWIND routine or %UNWIND): recheck the host file.
 
 (defun sbcl-note (what)
-  (format nil "~A (SBCL ~A, ~A)" what (lisp-implementation-version) (machine-type)))
+  (format nil "~A (~A ~A, ~A; host ~A)" what (lisp-implementation-type)
+          (lisp-implementation-version) (machine-type) (py:host-name py:*host*)))
 
 (defun stop-at-fake-boundary (thunk)
-  "THUNK run behind a fake callback boundary. → (pending-exit-or-NIL) when a
+  "THUNK run behind a fake callback boundary. → (pending-exit) when a
 non-local exit was stopped, :NO-EXIT when THUNK returned."
-  (block boundary
-    (py::with-exits-stopped (pending)
-        (progn (funcall thunk) :no-exit)
-      (return-from boundary (list pending)))))
+  (multiple-value-bind (value stopped state)
+      (py:host-call-stopping-exits py:*host* (lambda () (funcall thunk) :no-exit))
+    (if (eq stopped :exit)
+        (list (py::%make-pending-exit state))
+        value)))
 
 (declaim (notinline call-through-fake-boundary))
 (defun call-through-fake-boundary (thunk)
@@ -26,7 +29,7 @@ against this SBCL's assembly/*/assem-rtns.lisp (UNWIND), %continue-unwind and %u
            :lost))
     (let ((stopped (stop-at-fake-boundary thunk)))
       (cond ((eq stopped :no-exit) :no-exit)
-            ((null (first stopped))
+            ((null (py::pending-exit-state (first stopped)))
              (lost "Non-local exit lost: the unwind state is not where SBCL used to push it"))
             (t (handler-case (py::resume-exit (first stopped))
                  (py:lisp-exit-lost ()
@@ -36,6 +39,7 @@ against this SBCL's assembly/*/assem-rtns.lisp (UNWIND), %continue-unwind and %u
   `(call-through-fake-boundary (lambda () ,@body)))
 
 (deftest sbcl-unwind-internals
+ (with-capabilities (:exact-exits)
   (ok (eql (catch 'pbc-unwind (through-fake-boundary (throw 'pbc-unwind 42)) :not-here) 42)
       (sbcl-note "throw with one value"))
   (ok (equal (multiple-value-list
@@ -77,10 +81,10 @@ against this SBCL's assembly/*/assem-rtns.lisp (UNWIND), %continue-unwind and %u
   (let ((saved nil))
     (ok (eq (block outer
               (let ((s (stop-at-fake-boundary (lambda () (return-from outer :once)))))
-                (setf saved (and (consp s) (first s)))
+                (setf saved (and (consp s) (py::pending-exit-state (first s)) (first s)))
                 (if saved (py::resume-exit saved) :lost)))
             :once)
         (sbcl-note "exit captured and resumed"))
     (when saved
       (ok (signals (py::resume-exit saved) 'py:lisp-exit-lost)
-          "an exit resumed already is refused"))))
+          "an exit resumed already is refused")))))

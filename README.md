@@ -4,7 +4,9 @@ Embedded CPython for Common Lisp, through CFFI only: no C compiler, no
 `python3-config`, no shim. Python runs inside the Lisp image, in the venv
 [asdf-python](https://github.com/egao1980/asdf-python) made. Calls go both
 ways, arrays are shared without a copy, and asyncio meets the stack's
-promises. SBCL only (x86-64, arm64). Alpha: the API may still change.
+promises. Runs on SBCL (x86-64, arm64) today; CCL, ECL and ABCL hosts are
+planned (see [Lisp implementations](#lisp-implementations)). Alpha: the API
+may still change.
 
 ```lisp
 (defsystem "music-analysis"
@@ -246,7 +248,9 @@ alive while Python holds a proxy.
 | a Python error from a nested call | that exception | `python-error` |
 
 Exits are stopped at the callback boundary and finished on the Lisp side, so
-no Lisp unwind crosses C frames (SBCL internals, `src/unwind.lisp`).
+no Lisp unwind crosses C frames (the host's job: SBCL internals in
+`src/hosts/sbcl.lisp`). A host without `:exact-exits` drops the exit: Python
+still sees `lisp.LispUnwind`, the Lisp caller gets `lisp-exit-lost`.
 
 The module `lisp` is importable in Python: `lisp.eval("(+ 1 2)")`,
 `lisp.function("cl:list")` (also `"(setf foo)"`),
@@ -308,7 +312,7 @@ Lifetimes:
   may release its buffer first: the memory lives until Python is done.
 - `:lisp` buffers live in the moving heap: `py-memoryview` refuses them.
   `with-python-view` shares them:
-  - the vector is pinned (`sb-sys:with-pinned-objects`) for the body, so a GC
+  - the vector is pinned by the host (SBCL: `sb-sys:with-pinned-objects`) for the body, so a GC
     can't move it;
   - at exit the memoryview is released: Python raises `ValueError` on it, and
     a new export from its `lisp.Buffer` raises `BufferError`;
@@ -616,7 +620,8 @@ For extending the library or debugging a start.
 | `python-not-found`, `no-shared-libpython`, `unsupported-python-version`, `python-library-mismatch`, `python-init-failed`, `python-symbol-missing` | start | |
 | `python-object-released`, `odd-keyword-arguments` | arguments | |
 | `python-buffer-error` and subtypes | zero-copy arrays | `copy-buffer`, `use-octets` |
-| `lisp-exit-lost` | a `lisp.LispUnwind` raised again after its target is gone | |
+| `lisp-exit-lost` | a `lisp.LispUnwind` raised again after its target is gone, or on a host without `:exact-exits` | |
+| `host-unsupported` (host, operation) | a host protocol operation the running Lisp's host lacks | |
 | `python-module-not-found` (module, venv, cause) | `define-python-module` | `install-python-package`, `asdf:retry`, `continue` |
 | `python-class-undefined` | `find-python-class` before the class was made | |
 | `python-type-mro-conflict` (class, bases, cause) | `py-export-class`: Python's MRO refuses the bases | `continue` at start |
@@ -635,7 +640,7 @@ python-backend-py4cl2 (`python-running-elsewhere`, `restart-python`).
 | values (numbers, strings, lists, dicts …) | done | done |
 | other objects | done (`lisp.Object` proxies) | done (`python-object`) |
 | errors | done (`lisp.LispError`, `eq` back) | done (`python-error`) |
-| non-local exits through Python frames | done (SBCL x86-64 / arm64; recheck per SBCL release: #8) | n/a |
+| non-local exits through Python frames | done where the host has `:exact-exits` (SBCL; recheck per SBCL release: #8) | n/a |
 | iteration | done (lazy proxies, `py-generator`) | done (`do-python`, `py-iterator`) |
 | context managers | n/a | done (`with-python-context`) |
 | zero-copy arrays | done (`py-memoryview`; `:lisp` buffers in `with-python-view`) | done (`py-buffer`) |
@@ -646,10 +651,58 @@ python-backend-py4cl2 (`python-running-elsewhere`, `restart-python`).
 | CLOS classes as Python types | done, opt in (`py-export-class`) | n/a |
 | free-threaded builds | done on Linux, macOS and Windows | done |
 
+## Lisp implementations
+
+`python-backend-cffi` is the system to depend on everywhere. It loads
+`python-backend-cffi/core` (portable code) plus the host for the running Lisp
+(`python-backend-cffi/sbcl` …, through `:feature` dependencies). Same
+packages, same API.
+
+| | SBCL | CCL | ECL | ABCL |
+| --- | --- | --- | --- | --- |
+| status | done (x86-64, arm64) | planned (spike: works, pure Lisp) | planned (spike: works, small C shim) | planned (spike: works, JNA, a small Java class) |
+| `:exact-exits` | yes | yes in the spike (throw to the catch frame) | yes in the spike (C shim) | yes in the spike (catch the Java `ControlTransfer`, rethrow it later) |
+| `:pinned-views` | yes | no (only a GC-wide lock) | not needed | no |
+| `:stable-lisp-buffers` | no (moving GC) | no | yes (Boehm does not move) | no (copies) |
+| `:foreign-thread-callbacks` | yes | yes | yes, through a C trampoline | yes (one JVM thread per Python thread, detached when it ends) |
+| zero-copy `:static` / `:foreign` | yes | yes | yes | `:foreign` (`:static :f64` fails in buffer-protocol on ABCL) |
+| float traps | masked around calls | none on arm64 | masked | none (JVM) |
+| stack bounds for CPython 3.14+ | SBCL's own C stack | nothing needed | nothing needed | pthread stack minus the JVM guard zones |
+
+`(py:host-capabilities)` lists what the running host has. Without a
+capability: exits end as `lisp-exit-lost`; `:lisp` buffers signal
+`python-buffer-movable` (restart `copy-buffer`); everything else works.
+Spike experiments: `docs/spikes/ccl/`, `docs/spikes/ecl/`, `docs/spikes/abcl/`.
+
+### Writing a host
+
+The host protocol is `src/host.lisp`; its docstrings are the spec. A host is
+one file, `src/hosts/<lisp>.lisp` (system `python-backend-cffi/<lisp>`): a
+subclass of `python-host`, methods for what it does better than the
+defaults, `host-capability-list`, and `(setf *host* (make-instance …))` at
+load. The null host (`python-host` itself) runs every default.
+
+| Generic | Does | Default |
+| --- | --- | --- |
+| `host-capability-list`, `host-name` | capabilities, a name | `()`, `"null host"` |
+| `host-call-with-foreign-float-traps` | traps around every call into Python | float-features, all masked |
+| `host-call-with-lisp-float-traps` | Lisp's traps inside a callback | no change |
+| `host-thread-stack-bounds` | the stack CPython may use on a thread (3.14+), less any guard zones | `nil` |
+| `host-attach-callback-thread`, `host-detach-callback-thread` | a foreign thread's first callback; its end | `nil`, nothing |
+| `host-make-thread` | threads the core starts | bt2, no condition trapping |
+| `host-finalizer-thread-p` | a thread that must not call Python | `nil` |
+| `host-call-stopping-exits`, `host-exit-live-p`, `host-resume-exit` | stop an exit at the callback boundary (or turn a host failure into a condition), check it, finish it | drop the exit |
+| `host-call-with-pinned-vector` | a vector's data, pinned | `host-unsupported` |
+| `host-foreign-symbol-pointer` | resolve libpython symbols | `cffi:foreign-symbol-pointer` |
+| `host-callback-definition`, `host-callback-pointer` | define a C callback, its entry point (trampolines) | `cffi:defcallback`, `cffi:get-callback` |
+| `host-function-name` | a compiled function's name | `function-lambda-expression` |
+| `host-compile` | compile module wrappers quietly | `compile` |
+
 ## Limits
 
-- SBCL only, x86-64 and arm64: callbacks and exits use SBCL internals.
-  Loading on another Lisp stops with "needs SBCL on x86-64 or arm64".
+- SBCL only for now, x86-64 and arm64: other Lisps need a host (see
+  [Lisp implementations](#lisp-implementations)). Loading on another Lisp
+  stops with "needs SBCL on x86-64 or arm64".
 - One interpreter per image. `stop-python` is final: CPython does not
   re-initialise reliably (extension modules keep state).
 - Python code that catches `lisp.LispUnwind` (a bare `except BaseException`)
@@ -674,13 +727,16 @@ final `stop-python` test. `PYTHON_BACKEND_CFFI_NUMPY=1` installs numpy for
 the numpy tests; without it they are skipped. The tests need uv: they build
 two wheels offline and make fresh venvs. CI runs three OSes on 3.14, plus
 Linux × 3.13, 3.14, 3.15, 3.14t, 3.15t, Windows × 3.14t, and Linux on the
-newest SBCL release (`unwind-test` checks the SBCL internals behind
-non-local exits; its failures name the SBCL version).
+newest SBCL release (`unwind-test` checks the host's internals behind
+non-local exits; its failures name the Lisp version). Tests that need a host
+capability skip with a message naming it; `host-test` checks the core has no
+`sb-` symbols and runs a null host (defaults only) next to the real one.
 
 ## OCI
 
-`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.2.0` (provides
-`python-backend-cffi` and `python-backend-cffi/async`).
+`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.3.0` (provides
+`python-backend-cffi`, `python-backend-cffi/core`, `python-backend-cffi/sbcl`,
+`python-backend-cffi/no-host` and `python-backend-cffi/async`).
 
 ## License
 

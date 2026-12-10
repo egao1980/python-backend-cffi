@@ -1,0 +1,242 @@
+(in-package #:python-backend-cffi/tests)
+
+;;; The host protocol (src/host.lisp): the core is portable, the SBCL host
+;;; reports its capabilities, the release queue takes pushes from finalizers
+;;; anywhere (#32), core threads outlive stray conditions, and a null host
+;;; (defaults only) runs the core with the documented fallbacks.
+
+(defun core-source-files ()
+  (let ((files '()))
+    (labels ((walk (c)
+               (typecase c
+                 (asdf:cl-source-file (push (asdf:component-pathname c) files))
+                 (asdf:parent-component (mapc #'walk (asdf:component-children c))))))
+      (walk (asdf:find-system "python-backend-cffi/core")))
+    (nreverse files)))
+
+(defun sbcl-tokens (text)
+  "Package-qualified sb-… symbols and #+/#-sbcl in TEXT (downcased)."
+  (let ((found '()) (text (string-downcase text)))
+    (loop for start = 0 then (1+ i)
+          for i = (search "sb-" text :start2 start)
+          while i
+          do (let ((before (if (plusp i) (char text (1- i)) #\Space))
+                   (colon (position-if-not (lambda (ch) (or (alphanumericp ch) (char= ch #\-)))
+                                           text :start (+ i 3))))
+               (when (and colon (char= (char text colon) #\:)
+                          (not (or (alphanumericp before) (member before '(#\- #\*)))))
+                 (push (subseq text i (min (length text) (+ colon 20))) found))))
+    (dolist (feature '("#+sbcl" "#-sbcl") found)
+      (when (search feature text) (push feature found)))))
+
+(deftest core-is-portable
+  (let ((files (core-source-files)))
+    (ok (> (length files) 20) (format nil "~D core source files" (length files)))
+    (dolist (file files)
+      (let ((tokens (sbcl-tokens (uiop:read-file-string file :external-format :utf-8))))
+        (ok (null tokens)
+            (format nil "~A: no sb-* symbols, no #+sbcl~@[ (found ~S)~]"
+                    (file-namestring file) tokens))))
+    (ok (not (member "src/hosts/" (mapcar #'namestring files) :test #'search))
+        "host files are not in the core")))
+
+(deftest sbcl-host-capabilities
+  (if (string= (lisp-implementation-type) "SBCL")
+      (progn
+        (ok (eq (type-of py:*host*) 'py::sbcl-host) "the umbrella loaded the SBCL host")
+        (ok (equal (py:host-name py:*host*) "SBCL"))
+        (ok (equal (sort (copy-list (py:host-capabilities)) #'string<)
+                   '(:exact-exits :foreign-thread-callbacks :pinned-views))
+            (format nil "SBCL: ~S" (py:host-capabilities)))
+        (ok (not (py:host-capable-p :stable-lisp-buffers)) "SBCL's GC moves vectors")
+        (ok (py:host-function-name py:*host* #'core-source-files) "function names")
+        ;; A new thread runs C on its own SBCL stack (the main thread may not).
+        (destructuring-bind (start size)
+            (bt2:join-thread (bt2:make-thread
+                              (lambda () (multiple-value-list (py:host-thread-stack-bounds py:*host*)))))
+          (ok (and (integerp start) (plusp size)) "C stack bounds of a new thread")))
+      (skip (format nil "not SBCL (~A)" (lisp-implementation-type)))))
+
+(deftest release-queue-is-lock-free
+  (with-python-test
+    (py:py-exec "import sys; pbc_q_probe = object()")
+    (flet ((refs () (py:py-eval "sys.getrefcount(pbc_q_probe)")))
+      (let ((base (refs)))
+        ;; #32: a finalizer run synchronously while the release lock is held
+        ;; (ECL runs finalizers on the allocating thread). 0.2.0 took that lock
+        ;; to push: a recursive lock error, or a deadlock.
+        (let* ((o (py:py-eval "pbc_q_probe" :raw t))
+               (pointer (py:python-object-pointer o)))
+          (trivial-garbage:cancel-finalization o)
+          (setf (slot-value o 'py::pointer) nil)
+          (ok (eq :queued (bt2:with-lock-held (py::*release-lock*)
+                            (py::%enqueue-release pointer)
+                            :queued))
+              "the finalizer's push under the held lock")
+          (py:py-drain-releases)
+          (ok (= (refs) base) "and its decref happened"))
+        ;; A finalizer that runs while the queue is drained.
+        (let* ((o (py:py-eval "pbc_q_probe" :raw t))
+               (pointer (py:python-object-pointer o)))
+          (trivial-garbage:cancel-finalization o)
+          (setf (slot-value o 'py::pointer) nil)
+          (py::%enqueue-release (lambda () (py::%enqueue-release pointer)))
+          (py:py-drain-releases)
+          (py:py-drain-releases)
+          (ok (= (refs) base) "a push during the drain is drained next"))
+        ;; Pushes from 8 threads while another thread drains: none lost.
+        (let* ((lock (bt2:make-lock)) (count 0) (stop nil)
+               (drainer (bt2:make-thread (lambda () (loop until stop do (py:py-drain-releases))))))
+          (mapc #'bt2:join-thread
+                (loop repeat 8
+                      collect (bt2:make-thread
+                               (lambda ()
+                                 (dotimes (i 1000)
+                                   (py::%enqueue-release
+                                    (lambda () (bt2:with-lock-held (lock) (incf count)))))))))
+          (setf stop t)
+          (bt2:join-thread drainer)
+          (py:py-drain-releases)
+          (ok (= count 8000) (format nil "8 × 1000 pushes, ~D drained" count)))))))
+
+(deftest core-threads-outlive-conditions
+  (let ((lock (bt2:make-lock)) (log '()))
+    (py::%make-thread
+     (lambda ()
+       (signal 'simple-condition :format-control "a note")
+       (handler-bind ((warning #'muffle-warning))
+         (funcall (compile nil '(lambda (x) (let ((unused 1)) x))) 1))
+       (bt2:with-lock-held (lock) (push :done log)))
+     :name "pbc condition thread")
+    (loop repeat 200 until (bt2:with-lock-held (lock) log) do (sleep 0.01))
+    (ok (equal (bt2:with-lock-held (lock) log) '(:done))
+        "a core thread goes on after a signalled condition and a compile")))
+
+(defun null-host ()
+  (make-instance 'py:python-host))
+
+(deftest null-host-smoke
+  (with-python-test
+    (py:py-exec "def pbc_null_apply(f):
+    global pbc_null_log
+    pbc_null_log = []
+    try:
+        return f()
+    except BaseException as e:
+        pbc_null_log.append(type(e).__name__)
+        raise")
+    (let ((py:*host* (null-host)))
+      (ok (null (py:host-capabilities)) "the null host has no capability")
+      (ok (eql (py:py-call "pbc_null_apply" (lambda () 41)) 41) "callbacks work")
+      (ok (signals (py:py-call "pbc_null_apply" (lambda () (error "boom"))) 'simple-error)
+          "errors still come back")
+      (let ((cleanup nil))
+        (ok (signals (catch 'pbc-null
+                       (py:py-call "pbc_null_apply"
+                                   (lambda () (unwind-protect (throw 'pbc-null :lost)
+                                                (setf cleanup t)))))
+                     'py:lisp-exit-lost)
+            "without :exact-exits a throw through Python ends as lisp-exit-lost")
+        (ok cleanup "the cleanup inside the callback ran")
+        (ok (equal (py:py-eval "pbc_null_log") '("LispUnwind")) "Python saw lisp.LispUnwind"))
+      (let ((b (stack-buffer:make-buffer 3 :element-type :f64 :initial-element 1d0)))
+        (ok (signals (py:py-memoryview b) 'py:python-buffer-movable) "py-memoryview: :lisp refused")
+        (ok (signals (py:with-python-view (mv b) mv) 'py:python-buffer-movable)
+            "with-python-view: :lisp refused without :pinned-views")
+        (ok (equal (handler-bind ((py:python-buffer-movable
+                                    (lambda (c) (declare (ignore c)) (invoke-restart 'py:copy-buffer))))
+                     (py:with-python-view (mv b)
+                       (setf (py:py-item mv 0) 5d0)
+                       (py:py-method mv "tolist")))
+                   '(5d0 1d0 1d0))
+            "copy-buffer shares a copy")
+        (ok (eql (stack-buffer:buffer-ref b 0) 1d0) "the Lisp vector is not written"))
+      (let ((ran nil))
+        (with-capabilities (:pinned-views) (setf ran t))
+        (ok (not ran) "a capability gate skips its body on the null host")))))
+
+;;; Attach / detach of foreign threads (ABCL keeps one JVM thread per Python
+;;; thread): a host that attaches Python's threads on their first callback
+;;; gets one detach per thread when Python ends it.
+
+(defclass attach-counting-mixin ()
+  ((main :initarg :main :reader counting-main)
+   (lock :initform (bt2:make-lock) :reader counting-lock)
+   (attached :initform (make-hash-table) :reader counting-attached)
+   (detaches :initform 0 :accessor counting-detaches)))
+
+(defun native-thread-id ()
+  "The OS thread of the caller, without calling Python (the detach callback runs
+while Python tears the thread down)."
+  #-windows (cffi:pointer-address (cffi:foreign-funcall "pthread_self" :pointer))
+  #+windows (cffi:foreign-funcall "GetCurrentThreadId" :uint32))
+
+(defmethod py:host-attach-callback-thread ((host attach-counting-mixin))
+  (let ((id (native-thread-id)))
+    (unless (eql id (counting-main host))
+      (bt2:with-lock-held ((counting-lock host))
+        (unless (gethash id (counting-attached host))
+          (setf (gethash id (counting-attached host)) t))))))
+
+(defmethod py:host-detach-callback-thread ((host attach-counting-mixin))
+  (bt2:with-lock-held ((counting-lock host))
+    (incf (counting-detaches host))))
+
+(defun attach-counting-host (main)
+  (make-instance (c2mop:ensure-class (gensym "ATTACH-COUNTING-HOST")
+                                     :direct-superclasses (list (find-class 'attach-counting-mixin)
+                                                                (class-of py:*host*)))
+                 :main main))
+
+(deftest foreign-threads-attach-and-detach
+  (with-python-test
+    (py:py-exec "import threading
+def pbc_attach_run(f, n):
+    out = []
+    ts = [threading.Thread(target=lambda k=k: out.append(f(k) + f(k))) for k in range(n)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    return sorted(out)")
+    (let* ((real py:*host*)
+           (host (attach-counting-host (native-thread-id))))
+      (unwind-protect
+           (progn
+             (setf py:*host* host)       ; global: Python's threads see it
+             (ok (equal (py:py-call "pbc_attach_run" (lambda (k) (* 10 k)) 4) '(0 20 40 60))
+                 "4 Python threads, 2 callbacks each")
+             (ok (= 4 (hash-table-count (counting-attached host))) "attached once per thread")
+             (loop repeat 100
+                   until (= 4 (bt2:with-lock-held ((counting-lock host)) (counting-detaches host)))
+                   do (py:py-exec "import gc; gc.collect()")
+                      (sleep 0.02))
+             (ok (= 4 (counting-detaches host))
+                 (format nil "one detach per thread as Python ended it (~D)" (counting-detaches host))))
+        (setf py:*host* real)))))
+
+;;; A host-level failure at the boundary (ABCL: a Java StackOverflowError)
+;;; becomes lisp.LispError in Python and that condition in the Lisp caller.
+
+(defclass failing-boundary-host (py:python-host)
+  ((condition :initarg :condition :reader failing-condition)))
+
+(defmethod py:host-call-stopping-exits ((host failing-boundary-host) function)
+  (declare (ignore function))
+  (values nil :error (failing-condition host)))
+
+(deftest host-failure-at-the-boundary
+  (with-python-test
+    (py:py-exec "def pbc_fail_apply(f):
+    try:
+        return f()
+    except Exception as e:
+        return type(e).__name__
+def pbc_apply_raw(f):
+    return f()")
+    (let* ((failure (make-condition 'simple-error :format-control "host stack overflow"))
+           (py:*host* (make-instance 'failing-boundary-host :condition failure)))
+      (ok (equal (py:py-call "pbc_fail_apply" (lambda () :never)) "LispError")
+          "Python sees lisp.LispError")
+      (ok (eq (handler-case (py:py-call "pbc_apply_raw" (lambda () :never))
+                (error (c) c))
+              failure)
+          "the Lisp caller gets the host's condition, EQ"))))

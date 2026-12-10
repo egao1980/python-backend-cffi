@@ -1,0 +1,48 @@
+### 3.14 q1-init
+rc=0
+12
+### 3.14 q2-callbacks
+rc=0
+8
+### 3.14 q3-exits
+rc=0
+13
+### 3.14 q4-stack
+rc=0
+7
+### 3.14 q5-buffers
+rc=0
+6
+Q5 FAIL :static :f64 cannot be made on ABCL: The value DOUBLE-FLOAT is not of type LIST.
+### 3.14t q1-init
+rc=0
+12
+### 3.14t q2-callbacks
+rc=0
+8
+### 3.14t q3-exits
+rc=0
+13
+### 3.14t q4-stack
+rc=0
+7
+### 3.14t q5-buffers
+rc=0
+6
+Q5 FAIL :static :f64 cannot be made on ABCL: The value DOUBLE-FLOAT is not of type LIST.
+### 3.13 q1-init
+rc=0
+12
+### 3.13 q2-callbacks
+rc=0
+8
+### 3.13 q3-exits
+rc=0
+13
+### 3.13 q4-stack
+rc=132
+3
+### 3.13 q5-buffers
+rc=0
+6
+Q5 FAIL :static :f64 cannot be made on ABCL: The value DOUBLE-FLOAT is not of type LIST.

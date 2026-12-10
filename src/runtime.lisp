@@ -99,8 +99,8 @@ by the caller; the GIL is held on return."))
 
 (defgeneric set-thread-stack-limits (runtime start size)
   (:documentation "Tell Python the C stack of the calling thread (START address,
-SIZE bytes): SBCL threads run C on a stack of their own, not the one pthread
-reports. The thread state is attached. Default: nothing (3.13 counts depth).")
+SIZE bytes, from HOST-THREAD-STACK-BOUNDS: the host's stack for C, or the
+pthread stack minus the host's guard zones). The thread state is attached. Default: nothing (3.13 counts depth).")
   (:method ((runtime python-runtime) start size)
     (declare (ignore start size))
     nil))

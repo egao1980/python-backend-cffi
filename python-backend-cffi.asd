@@ -1,6 +1,21 @@
 (defsystem "python-backend-cffi"
-  :version "0.2.0"
+  :version "0.3.0"
   :description "Embedded CPython for Common Lisp through CFFI, in the venv asdf-python made: 3.13, 3.14, 3.15 and free-threaded builds, no C compiler"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  ;; The core plus the host for the running Lisp (src/host.lisp). A Lisp with
+  ;; no host stops in python-backend-cffi/no-host, before the core loads.
+  :depends-on ((:feature (:not (:and :sbcl (:or :x86-64 :arm64))) "python-backend-cffi/no-host")
+               "python-backend-cffi/core"
+               (:feature (:and :sbcl (:or :x86-64 :arm64)) "python-backend-cffi/sbcl"))
+  :in-order-to ((test-op (test-op "python-backend-cffi/tests")))
+  :properties
+  (:cl-repo (:provides ("python-backend-cffi" "python-backend-cffi/core" "python-backend-cffi/sbcl"
+                        "python-backend-cffi/no-host" "python-backend-cffi/async"))))
+
+(defsystem "python-backend-cffi/core"
+  :version "0.3.0"
+  :description "python-backend-cffi without a host: portable code and the host protocol (src/host.lisp)"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "asdf-python" "0.4.1")
@@ -8,11 +23,14 @@
                (:version "buffer-protocol" "0.2.0")
                "bordeaux-threads"
                "trivial-garbage"
-               "float-features")
+               "float-features"
+               "closer-mop"
+               "atomics")
   :pathname "src"
   :serial t
   :components ((:file "package")
                (:file "conditions")
+               (:file "host")
                (:file "library")
                (:file "ffi")
                (:file "runtime")
@@ -21,7 +39,6 @@
                 :components ((:file "python-3-13")
                              (:file "python-3-14")
                              (:file "python-3-15")))
-               (:file "unwind")
                (:file "gil")
                (:file "objects")
                (:file "handles")
@@ -35,10 +52,23 @@
                (:file "modules")
                (:file "classes")
                (:file "clos-types")
-               (:file "component"))
-  :in-order-to ((test-op (test-op "python-backend-cffi/tests")))
-  :properties
-  (:cl-repo (:provides ("python-backend-cffi" "python-backend-cffi/async"))))
+               (:file "component")))
+
+(defsystem "python-backend-cffi/sbcl"
+  :version "0.3.0"
+  :description "The SBCL host of python-backend-cffi (x86-64, arm64)"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :depends-on ("python-backend-cffi/core")
+  :pathname "src/hosts"
+  :components ((:file "sbcl")))
+
+(defsystem "python-backend-cffi/no-host"
+  :description "Stops loading python-backend-cffi on a Lisp it has no host for"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :pathname "src/hosts"
+  :components ((:file "none")))
 
 (defsystem "python-backend-cffi/async"
   :description "asyncio <-> stack promises (event-protocol) for python-backend-cffi"
@@ -66,7 +96,7 @@
   ;; One interpreter per process, so one system, run in file order: the core
   ;; suite, the async suite (own package), then the final stop-python.
   :depends-on ("python-backend-cffi" "python-backend-cffi/async"
-               "buffer-protocol" "cffi" "rove" "bordeaux-threads" "trivial-garbage" "float-features"
+               "buffer-protocol" "closer-mop" "cffi" "rove" "bordeaux-threads" "trivial-garbage" "float-features"
                "event-protocol" "event-protocol/promises" "cl-stack-executors"
                "event-backend-libuv" "blackbird")
   :pathname "tests"
@@ -77,6 +107,7 @@
                (:file "convert-test")
                (:file "call-test")
                (:file "callback-test")
+               (:file "host-test")
                (:file "unwind-test")
                (:file "proxy-test")
                (:file "protocol-test")

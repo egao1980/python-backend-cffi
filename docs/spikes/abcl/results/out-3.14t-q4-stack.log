@@ -1,0 +1,16 @@
+; cl-repo: dependencies from cl-repo.lock (16 packages)
+Armed Bear Common Lisp 1.9.3
+Java 27.0.1.1 Homebrew
+OpenJDK 64-Bit Server VM
+Low-level initialization completed in 0.07 seconds.
+Startup completed in 0.306 seconds.
+Q4 ok   (info) stack reserve given to CPython: 384 KiB
+Q4 ok   (info) interpreter: pthread stack 1721C0000..1725C3000 (4108 KiB)
+Q4 ok   __del__ ran at once on the init thread (deleted = 1)
+Q4 ok   (info) lisp-worker: pthread stack 173E5C000..17405F000 (2060 KiB)
+Q4 ok   __del__ ran at once on a bt thread (deleted = 2)
+Q4 ok   init thread: deep repr → RecursionError
+Q4 ok   bt thread: deep repr → RecursionError
+Q4 ok   Python thread: deep repr → RecursionError
+Q4 ok   Python thread attached to the JVM by a callback: deep repr → RecursionError
+Q4 ok   mixed Python/Lisp recursion on the init thread: RecursionError: Stack overflow (used 3698 kB) (depth 430)

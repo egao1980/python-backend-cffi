@@ -11,7 +11,7 @@
   (let ((junk '()))
     (dotimes (i 2000) (push (make-array 64 :element-type 'double-float) junk))
     (setf junk nil))
-  (sb-ext:gc :full t))
+  (trivial-garbage:gc :full t))
 
 (defun wait-for-pins (target)
   "Collect on both sides until PYTHON-VIEW-PINS is TARGET. → the count."
@@ -30,6 +30,7 @@
 
 (deftest pinned-python-view
   (with-python-test
+   (with-capabilities (:pinned-views)
     (define-buffer-helpers)
     (py:py-exec "def pbc_addr(mv):
     import ctypes
@@ -102,10 +103,11 @@ def pbc_stash(name, value):
     (ok (signals (py:with-python-view (mv (stack-buffer:make-buffer 6)
                                        :shape '(4 2))
                    mv)
-                 'py:python-buffer-shape-mismatch))))
+                 'py:python-buffer-shape-mismatch)))))
 
 (deftest pinned-python-view-numpy
   (with-python-test
+   (with-capabilities (:pinned-views)
     (if (not (numpy-available-p))
         (skip "numpy not importable (set PYTHON_BACKEND_CFFI_NUMPY=1 to install it)")
         (progn
@@ -142,4 +144,4 @@ def pbc_stash(name, value):
               (py:py-exec "pbc_kept[3] = 12.0")
               (ok (eql (stack-buffer:buffer-ref b 3) 12d0) "numpy writes still reach Lisp")
               (py:py-exec "pbc_kept = None")
-              (ok (eql (wait-for-pins 0) 0) "dropping the array ends the pin")))))))
+              (ok (eql (wait-for-pins 0) 0) "dropping the array ends the pin"))))))))

@@ -74,8 +74,8 @@ than BASE workers are busy and unblocked."
              (< (pool-threads pool) (pool-max pool)))
     (incf (pool-threads pool))
     (setf (pool-peak pool) (max (pool-peak pool) (pool-threads pool)))
-    (bt2:make-thread (lambda () (%pool-worker pool))
-                     :name (format nil "~A-~D" (pool-name pool) (incf (pool-serial pool))))))
+    (py::%make-thread (lambda () (%pool-worker pool))
+                      :name (format nil "~A-~D" (pool-name pool) (incf (pool-serial pool))))))
 
 (defun %pop-job (pool)
   "Under POOL's lock: the next queued job, or NIL."
