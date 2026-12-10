@@ -4,8 +4,8 @@ Embedded CPython for Common Lisp, through CFFI only: no C compiler, no
 `python3-config`, no shim. The interpreter comes from the venv
 [asdf-python](https://github.com/egao1980/asdf-python) made. Status: alpha:
 calls into Python, Python calling Lisp (callbacks, proxies), the object
-protocol, iteration, context managers and zero-copy arrays. Async and module
-wrappers come next. SBCL only (x86-64, arm64).
+protocol, iteration, context managers, zero-copy arrays and asyncio (system
+`python-backend-cffi/async`). Module wrappers come next. SBCL only (x86-64, arm64).
 
 ```lisp
 (defsystem "music-analysis"
@@ -47,7 +47,7 @@ needs `libpython3.x`. To pin one: `ASDF_PYTHON=3.14t` with uv, and
 | Function | Does |
 | --- | --- |
 | `(start-python &optional venv)` | Start CPython in an asdf-python venv (name, path, `nil` = default; created when missing). → runtime |
-| `(stop-python)` | Finalize. Final: see below |
+| `(stop-python)` | Finalize. Final: see below. `*stop-python-hooks*` run first (the async loop stops there) |
 | `(python-running-p)`, `(python-version)`, `(free-threaded-p)`, `(current-runtime)` | State |
 | `(py-eval code &key globals locals raw)` | Value of an expression (default namespace `__main__`) |
 | `(py-exec code &key globals locals)` | Run statements |
@@ -247,6 +247,89 @@ The module `lisp` is importable inside the interpreter:
 `lisp.LispError`, `lisp.LispUnwind`, `lisp.Object`, `lisp.Function`,
 `lisp.Iterator`, `lisp.Buffer`.
 
+## Async
+
+A separate system, `python-backend-cffi/async` (package
+`python-backend-cffi/async`, nickname `py-async`), on the stack's promises
+([event-protocol](https://github.com/egao1980/event-protocol) 0.7.0
+`event-protocol/promises`) and
+[cl-stack-executors](https://github.com/egao1980/cl-stack-executors). The
+core system has no event-loop dependency.
+
+```lisp
+(py:py-exec "async def add(a, b):
+    await asyncio.sleep(0.1)
+    return a + b")
+(py-async:py-await (py:py-call "add" 1 2) :timeout 5)          ; → 3, this thread blocks
+(py-async:py-promise (py:py-call "add" 1 2) :loop *event-loop*) ; a stack promise
+(py:py-exec "async def twice(f, x): return 2 * await f(x)")
+(py-async:py-await (py:py-call "twice" (py-async:py-async-function (lambda (x) (sleep 1) x)) 21))  ; → 42
+```
+
+| asyncio | Lisp |
+| --- | --- |
+| `await aw` (from sync code) | `(py-await aw &key timeout)`: blocks the calling thread, → the result (converted) |
+| `asyncio.ensure_future(aw)` / `run_coroutine_threadsafe` | `(py-promise aw &key loop backend token)` → a `make-promise` promise; `gather`, `with-task-group` compose with it |
+| coroutine, `Task`, asyncio / concurrent `Future`, `__await__` | all accepted by both |
+| a Lisp promise or executor future, awaited in Python | passed as an argument it converts to `lisp.Promise` (awaitable on any loop); `(py-awaitable x &key loop backend token)` |
+| `async def` implemented in Lisp | `(py-async-function fn &key name doc executor loop backend)`: a coroutine function; `fn` runs on an executor thread |
+| `task.cancel()` from Lisp | `(cancel-promise p)`: the coroutine sees `CancelledError` |
+| `task.cancel()` / `wait_for` timeout in Python | the Lisp promise is rejected with `python-task-cancelled`, its token cancelled; in a Lisp async function `*cancel-token*` is cancelled |
+| `asyncio.wait_for(aw, s)` from Lisp | `:timeout s` → `await-timeout`; the task is cancelled |
+| `async for x in ai` | `(do-python-async (x ai) …)`, `(py-async-iterator ai &key timeout)` → closure; early exit awaits `aclose()` |
+| async generator implemented in Lisp | `(py-async-generator fn &key close executor)`: `fn` → `(values item more-p)`, may block |
+| `async with m as x` | `(with-python-async-context ((x m)) …)`, `call-with-python-async-context`; exits as `with-python-context` |
+| the loop | `(asyncio-loop)`, `(use-asyncio-loop loop)` (a caller's running loop; `nil`: our own again), `(stop-asyncio-loop)` |
+
+Errors cross await points as in the sync path:
+
+| Raised in | Seen as |
+| --- | --- |
+| a coroutine (Python exception) | `python-error` from `py-await`, or the promise's rejection |
+| a Lisp async function body (a condition) | `lisp.LispError` in Python; back in a Lisp `py-await`, the same condition (`eq`) |
+| a Lisp promise rejected with `await-timeout` | `lisp.LispTimeoutError` (a `LispError` and a `TimeoutError`) |
+| a Lisp promise rejected with an `event-canceled` | the awaiting Python task is cancelled |
+| a cancelled Python task | `python-task-cancelled` (an `event-canceled`: task groups count it as a cancel, not a failure) |
+
+Threading model:
+
+- One asyncio loop per interpreter, made on first use: a Python thread
+  (`lisp-asyncio`) runs `loop.run_forever()`. Lisp schedules onto it only with
+  `run_coroutine_threadsafe` / `call_soon_threadsafe`.
+- Python → Lisp: a done callback (a Lisp function) runs on the asyncio thread
+  and settles the `make-promise` promise. With `:loop`, Blackbird callbacks
+  then hop to that stack loop (`wake-call`); without, they run on the asyncio
+  thread. `py-await` waits on the promise's condition variable.
+- Lisp → Python: Lisp settles a `concurrent.futures.Future` from any thread;
+  `lisp.Promise.__await__` is `asyncio.wrap_future`, so any running loop can
+  await it. A cancel from Python reaches Lisp through that future's done
+  callback.
+- Lisp async function bodies and Lisp generator steps run on
+  `*async-executor*` (default: a 16-thread pool), never on the asyncio thread.
+  The asyncio thread only converts arguments and submits.
+
+Limits:
+
+- `stop-python` stops the loop first: pending tasks are cancelled and given
+  `*stop-timeout*` (5 s), async generators and the default executor are shut
+  down, the thread joined. Pending `py-promise`s are rejected with
+  `python-task-cancelled`. Queued Lisp async bodies are dropped; running
+  ones finish on their own, and their results are dropped. A loop given to
+  `use-asyncio-loop` is left alone: stop it before `stop-python`.
+- `py-await` on the thread running the awaitable's loop (a sync Lisp callback
+  called from a coroutine) signals `py-await-on-loop-thread` instead of
+  deadlocking. Use `py-promise` there, or make the callback a
+  `py-async-function`.
+- Cancel is cooperative. A blocking Lisp body on an executor thread is not
+  interrupted: it sees `*cancel-token*` cancelled when it checks
+  (`check-cancel`). A running `concurrent.futures` work item cannot be
+  cancelled either.
+- Lisp async bodies that `py-await` hold an executor thread while they wait:
+  nesting deeper than the pool size deadlocks (the re-entrancy test nests 5).
+- Without `:loop`, tokens are cancelled on the asyncio thread
+  (`request-cancel`); give `:loop` when the token has loop-bound callbacks.
+- A result takes the promise's first value only.
+
 ## Threads
 
 Every call masks float traps, attaches the calling thread
@@ -266,6 +349,7 @@ free-threaded builds calls run in parallel.
 | `python-object-released`, `odd-keyword-arguments` | arguments | |
 | `python-buffer-*` | zero-copy arrays, see above | `copy-buffer`, `use-octets` |
 | `lisp-exit-lost` | a `lisp.LispUnwind` raised again after its target is gone | |
+| `python-task-cancelled`, `py-await-on-loop-thread`, `asyncio-loop-error` | async, see above | |
 
 All are `python-backend-error`. One interpreter per image. CPython does not
 re-initialise reliably (extension modules keep state), so treat
@@ -278,7 +362,12 @@ cl-repo test                                     # uv's default Python (3.13+)
 PYTHON_BACKEND_CFFI_PYTHON=3.14t UV_PYTHON_PREFERENCE=only-managed cl-repo test
 ```
 
-The suite starts Python once per process, so run it once per version.
+The suite starts Python once per process, so run it once per version. One
+`test-op` runs, in this order and in one process: the core suite, the async
+suite (`python-backend-cffi/async/tests`, which also loads
+`event-backend-libuv` for the gather / task group tests), then
+`python-backend-cffi/tests/final` (`stop-python`, final). Every async wait has
+a timeout, so a deadlock fails instead of hanging.
 `PYTHON_BACKEND_CFFI_NUMPY=1` installs numpy (binary wheel) into the test venv
 for the numpy test; without it that test is skipped (CI sets it). It
 needs uv: it builds a wheel offline and installs it into a fresh venv through

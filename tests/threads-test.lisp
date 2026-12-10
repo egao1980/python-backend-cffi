@@ -49,16 +49,3 @@ stale references on this thread's stack)."
                  (setf now (probe-refcount))
               until (= now base))
         (ok (= now base) (format nil "back to ~D after GC + drain (now ~D)" base now))))))
-
-;;; Last: the interpreter is final once stopped.
-(deftest stop-python-is-final
-  (with-python-test
-    (let ((runtime (py:current-runtime)))
-      (ok (eq (py:stop-python) t))
-      (ok (not (py:python-running-p)))
-      (ok (null (py:python-version)))
-      (ok (eq (py::runtime-state runtime) :finalized))
-      (ok (signals (py:py-eval "1") 'py:python-not-running))
-      (ok (signals (py:start-python (ap:system-venv "python-backend-cffi-fixture")) 'py:python-finalized))
-      (ok (null (py:stop-python)) "stopping twice: NIL")
-      (cleanup))))
