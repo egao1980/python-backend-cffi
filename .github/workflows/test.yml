@@ -15,6 +15,7 @@ jobs:
       uv: "true"
       env: |
         PYTHON_BACKEND_CFFI_PYTHON=3.14
+        PYTHON_BACKEND_CFFI_NUMPY=1
         UV_PYTHON_PREFERENCE=only-managed
 
   # Every supported Python on Linux, one process per version.
@@ -29,4 +30,5 @@ jobs:
       os-json: '["ubuntu-latest"]'
       env: |
         PYTHON_BACKEND_CFFI_PYTHON=${{ matrix.python }}
+        PYTHON_BACKEND_CFFI_NUMPY=1
         UV_PYTHON_PREFERENCE=only-managed

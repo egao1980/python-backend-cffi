@@ -6,7 +6,7 @@
 ;;;   lisp.symbol_value(name)   a symbol's value
 ;;;   lisp.LispError            a Lisp error in a callback (.condition)
 ;;;   lisp.LispUnwind           a Lisp non-local exit passing through (BaseException)
-;;;   lisp.Object, lisp.Function  proxy types
+;;;   lisp.Object, lisp.Function, lisp.Iterator, lisp.Buffer  proxy types
 
 (defparameter *lisp-module-source* "
 class LispError(Exception):
@@ -62,6 +62,10 @@ LispError.__module__ = LispUnwind.__module__ = 'lisp'
     (setf (py-attr module "Object") (with-python (wrap-pointer (progn (%py-incref *proxy-type*) *proxy-type*)))
           (py-attr module "Function") (with-python (wrap-pointer (progn (%py-incref *function-proxy-type*)
                                                                         *function-proxy-type*)))
+          (py-attr module "Iterator") (with-python (wrap-pointer (progn (%py-incref *iterator-proxy-type*)
+                                                                        *iterator-proxy-type*)))
+          (py-attr module "Buffer") (with-python (wrap-pointer (progn (%py-incref *buffer-proxy-type*)
+                                                                      *buffer-proxy-type*)))
           (py-attr module "eval") (py-function #'%lisp-eval :name "eval"
                                                :doc "eval(text): read one form in CL-USER, evaluate it.")
           (py-attr module "function") (py-function #'%lisp-function :name "function"
@@ -74,4 +78,5 @@ LispError.__module__ = LispUnwind.__module__ = 'lisp'
 (defun %forget-lisp-module ()
   "After finalization: the pointers are gone."
   (setf *proxy-type* nil *function-proxy-type* nil
+        *iterator-proxy-type* nil *buffer-proxy-type* nil
         *lisp-error-class* nil *lisp-unwind-class* nil))

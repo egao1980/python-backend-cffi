@@ -88,7 +88,10 @@ counterpart: a list or hash table stays shared, not copied."
                   (:type-error (%py-exc-type-error-cell))
                   (:key-error (%py-exc-key-error-cell))
                   (:index-error (%py-exc-index-error-cell))
-                  (:attribute-error (%py-exc-attribute-error-cell)))
+                  (:attribute-error (%py-exc-attribute-error-cell))
+                  (:runtime-error (%py-exc-runtime-error-cell))
+                  (:buffer-error (%py-exc-buffer-error-cell))
+                  (:value-error (%py-exc-value-error-cell)))
                 :pointer))
 
 (defun %condition-text (condition)
@@ -211,16 +214,74 @@ counterpart: a list or hash table stays shared, not copied."
       (t (%not-a-container object "items")))
     0))
 
+;;; Iteration, lazy: tp_iter makes a lisp.Iterator over a step function
+;;; returning (values item more-p). Lists and vectors are walked in place;
+;;; hash tables yield keys, taken at iter() time, converted one at a time (a
+;;; size change raises RuntimeError, as dict does).
+
+(defstruct (lisp-iterator (:constructor %make-lisp-iterator (function user-p)) (:copier nil))
+  (function nil :type function :read-only t)
+  (user-p nil :read-only t)             ; user code: run without the GIL
+  (done nil))
+
+(defun %sequence-stepper (object)
+  (typecase object
+    (list (let ((rest object))
+            (lambda () (if (consp rest) (values (pop rest) t) (values nil nil)))))
+    (vector (let ((i 0))
+              (lambda ()
+                (if (< i (length object))
+                    (multiple-value-prog1 (values (aref object i) t) (incf i))
+                    (values nil nil)))))
+    (sequence (let ((i 0))
+                (lambda ()
+                  (if (< i (length object))
+                      (multiple-value-prog1 (values (elt object i) t) (incf i))
+                      (values nil nil)))))
+    (hash-table (let ((keys (loop for k being the hash-keys of object collect k))
+                      (count (hash-table-count object)))
+                  (lambda ()
+                    (unless (= count (hash-table-count object))
+                      (%python-raise :runtime-error "Lisp hash table changed size during iteration"))
+                    (if keys (values (pop keys) t) (values nil nil)))))
+    (t (%not-a-container object "iteration"))))
+
+(defun %new-iterator (function &key user)
+  "New reference to a lisp.Iterator calling FUNCTION. Under the GIL."
+  (%new-proxy (%make-lisp-iterator function user) *iterator-proxy-type*))
+
 (define-python-callback %proxy-iter :pointer ((self :pointer))
-  ;; A snapshot: elements of a sequence, keys of a hash table.
-  (let* ((object (%proxy-object self))
-         (items (typecase object
-                  (sequence (coerce object 'list))
-                  (hash-table (loop for k being the hash-keys of object collect k))
-                  (t (%not-a-container object "iteration"))))
-         (list (lisp-to-python items)))
-    (unwind-protect (%py-object-get-iter list)
-      (%py-decref list))))
+  (%new-iterator (%sequence-stepper (%proxy-object self))))
+
+(define-python-callback %iterator-iter :pointer ((self :pointer))
+  (%py-incref self)
+  self)
+
+(define-python-callback %iterator-next :pointer ((self :pointer))
+  ;; NULL without an exception: StopIteration.
+  (let ((iterator (%proxy-object self)))
+    (if (lisp-iterator-done iterator)
+        (cffi:null-pointer)
+        (multiple-value-bind (item more)
+            (let ((function (lisp-iterator-function iterator)))
+              (if (lisp-iterator-user-p iterator)
+                  (with-gil-released (funcall function))
+                  (funcall function)))
+          (if more
+              (lisp-to-python item)
+              (progn (setf (lisp-iterator-done iterator) t)
+                     (cffi:null-pointer)))))))
+
+;;; Buffer export (buffers.lisp fills the view)
+(define-python-callback %buffer-getbuffer :int ((self :pointer) (view :pointer) (flags :int))
+  (setf (cffi:foreign-slot-value view '(:struct py-buffer) 'obj) (cffi:null-pointer))
+  (%fill-buffer-view (%proxy-object self) self view flags)
+  0)
+
+(define-python-callback %buffer-releasebuffer :void ((self :pointer) (view :pointer))
+  view                                  ; the exporter owns nothing per view
+  (%note-buffer-view-released (%proxy-object self))
+  nil)
 
 (define-python-callback %proxy-bool :int ((self :pointer))
   (let ((object (%proxy-object self)))
@@ -281,7 +342,7 @@ counterpart: a list or hash table stays shared, not copied."
     spec))
 
 (defun %make-proxy-types ()
-  "Create lisp.Object and lisp.Function. Under the GIL."
+  "Create lisp.Object, lisp.Function, lisp.Iterator, lisp.Buffer. Under the GIL."
   (let* ((flags (logior +py-tpflags-default+ +py-tpflags-disallow-instantiation+
                         +py-tpflags-immutabletype+))
          (base (%check-new
@@ -308,4 +369,18 @@ counterpart: a list or hash table stays shared, not copied."
                                  (list (cons +py-tp-call+ (cffi:callback %proxy-call))))
                      base))))
     (setf *proxy-type* base
-          *function-proxy-type* callable)))
+          *function-proxy-type* callable
+          *iterator-proxy-type*
+          (%check-new
+           (%py-type-from-spec-with-bases
+            (%type-spec "lisp.Iterator" 0 flags
+                        (list (cons +py-tp-iter+ (cffi:callback %iterator-iter))
+                              (cons +py-tp-iternext+ (cffi:callback %iterator-next))))
+            base))
+          *buffer-proxy-type*
+          (%check-new
+           (%py-type-from-spec-with-bases
+            (%type-spec "lisp.Buffer" 0 flags
+                        (list (cons +py-bf-getbuffer+ (cffi:callback %buffer-getbuffer))
+                              (cons +py-bf-releasebuffer+ (cffi:callback %buffer-releasebuffer))))
+            base)))))

@@ -29,16 +29,21 @@
 (defvar *release-queue* '())
 
 (defun %enqueue-release (pointer)
+  "Queue POINTER's decref, or a function to call under the GIL (buffer releases)."
   (bt2:with-lock-held (*release-lock*)
     (push pointer *release-queue*)))
 
 (defun %drain-releases ()
-  "Decref every queued pointer. Under the GIL. → how many."
-  (let ((pointers (bt2:with-lock-held (*release-lock*)
-                    (shiftf *release-queue* '()))))
-    (dolist (p pointers)
-      (%py-decref p))
-    (length pointers)))
+  "Decref every queued pointer, call every queued function. Under the GIL. → how many."
+  (let ((items (bt2:with-lock-held (*release-lock*)
+                 (shiftf *release-queue* '()))))
+    (dolist (p items)
+      (if (functionp p) (funcall p) (%py-decref p)))
+    (length items)))
+
+(defun %finalizer-thread-p ()
+  "True on SBCL's finalizer thread: no calls into Python from there."
+  (eq sb-thread:*current-thread* sb-impl::*finalizer-thread*))
 
 ;;; SBCL threads run C on their own stack (arm64: the alien stack; x86-64: the
 ;;; control stack), not the pthread stack Python measures. 3.14+ compares stack

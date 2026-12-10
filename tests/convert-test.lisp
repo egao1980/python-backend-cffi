@@ -76,7 +76,7 @@
     (ok (typep (let ((py:*convert* nil)) (py:py-call "list" '(1 2))) 'py:python-object) "*convert* nil")
     (let ((list (py:py-eval "[1, 2]" :raw t)))
       (ok (equal (round-trip list) '(1 2)) "a wrapper passes back as itself")
-      (ok (search "list" (princ-to-string list)) "print-object shows the type")
+      (ok (search "[1, 2]" (princ-to-string list)) "print-object shows the repr")
       (py:py-release list)
       (ok (search "released" (princ-to-string list)))
       (ok (signals (round-trip list) 'py:python-object-released)))

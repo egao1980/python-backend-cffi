@@ -112,3 +112,41 @@ unreliable, see STOP-PYTHON).")
 target is gone (Python kept the LispUnwind exception and raised it later, or on
 another thread), or it was resumed already.")
   (:report "A Lisp non-local exit passed through Python but its target no longer exists."))
+
+(define-condition python-buffer-error (python-backend-error) ()
+  (:documentation "Root of the zero-copy buffer errors."))
+
+(define-condition python-buffer-not-contiguous (python-buffer-error)
+  ((shape :initarg :shape :reader python-buffer-not-contiguous-shape)
+   (strides :initarg :strides :reader python-buffer-not-contiguous-strides))
+  (:documentation "PY-BUFFER on an exporter whose memory is not C-contiguous.
+Restart: COPY-BUFFER (a C-ordered Lisp-owned copy instead of a view).")
+  (:report (lambda (c s)
+             (format s "The Python buffer is not C-contiguous (shape ~S, strides ~S). Restart: COPY-BUFFER."
+                     (python-buffer-not-contiguous-shape c) (python-buffer-not-contiguous-strides c)))))
+
+(define-condition python-buffer-format-unsupported (python-buffer-error)
+  ((format :initarg :format :reader python-buffer-format-unsupported-format)
+   (itemsize :initarg :itemsize :reader python-buffer-format-unsupported-itemsize))
+  (:documentation "PY-BUFFER on items no stack-buffer element type matches
+(:u8 … :f64). Restart: USE-OCTETS (the same memory as :u8).")
+  (:report (lambda (c s)
+             (format s "No buffer element type for the Python format ~S (itemsize ~D). Restart: USE-OCTETS."
+                     (python-buffer-format-unsupported-format c)
+                     (python-buffer-format-unsupported-itemsize c)))))
+
+(define-condition python-buffer-movable (python-buffer-error)
+  ((buffer :initarg :buffer :reader python-buffer-movable-buffer))
+  (:documentation "PY-MEMORYVIEW on a :LISP stack buffer: the GC may move it, so
+Python never gets its address. Restart: COPY-BUFFER (export a :STATIC copy).")
+  (:report (lambda (c s)
+             (format s "~A lives in the Lisp heap and may move; Python can only share :static or :foreign buffers. Restart: COPY-BUFFER."
+                     (python-buffer-movable-buffer c)))))
+
+(define-condition python-buffer-shape-mismatch (python-buffer-error)
+  ((shape :initarg :shape :reader python-buffer-shape-mismatch-shape)
+   (length :initarg :length :reader python-buffer-shape-mismatch-length))
+  (:documentation "PY-MEMORYVIEW's SHAPE does not cover the buffer's elements.")
+  (:report (lambda (c s)
+             (format s "Shape ~S does not hold ~D elements."
+                     (python-buffer-shape-mismatch-shape c) (python-buffer-shape-mismatch-length c)))))
