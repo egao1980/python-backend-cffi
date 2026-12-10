@@ -629,7 +629,9 @@ cl-repository#398.
   introspection runs live, then writes a new one. `:reload` skips it. Off: `*module-cache*` nil
   or `:cache nil`; `*module-cache*` may also name a directory.
 - numpy, Apple M-series, 3.14 and 3.14t alike: live 0.25–0.30 s; cache miss (live + write)
-  0.32 s; new process from the cache 0.01 s. Fasl ~1.5 MB.
+  0.32 s; new process from the cache 0.01 s. Fasl ~1.5 MB. CI (new process, live → cache):
+  Linux 3.14 0.92 → 0.01 s, Linux 3.14t 0.96 → 0.01 s, Windows 3.14 0.72 → 0.02 s,
+  Windows 3.14t 1.28 → 0.03 s, macOS 0.30 → 0.01 s.
 - Tests (tests/module-cache-test.lisp, counters in `py::*module-cache-stats*`): hit, miss,
   changed module, corrupt file, both off switches, another directory, and a new SBCL process
   (same ASDF source registry and output translations as the test image) that loads the cache.
