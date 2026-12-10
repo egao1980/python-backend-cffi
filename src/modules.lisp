@@ -290,20 +290,29 @@ would be inherited or special / constant / a symbol macro (then uninterned)."
   (format nil "~A.~A" (%binding-module binding) name))
 
 (defun %wrapper-doc (binding name kind signature doc flavour)
-  (format nil "~A~A~@[~A~]~:[~;~%Coroutine function: the call returns a coroutine; await it (py-async:py-await).~]~
+  (let ((coroutine-doc (getf (%binding-options binding) :coroutine-doc)))
+    (format nil "~A~A~@[~A~]~:[~*~;~%~A~]~
 ~:[~;~%Async generator function: the call returns an async generator (py-async:do-python-async).~]~@[~2%~A~]"
-          (if (equal kind "class") "Construct " "")
-          (%qualified-name binding name) (or signature "(…)")
-          (equal flavour "coroutine") (equal flavour "asyncgen") doc))
+            (if (equal kind "class") "Construct " "")
+            (%qualified-name binding name) (or signature "(…)")
+            (equal flavour "coroutine")
+            (or coroutine-doc "Coroutine function: the call returns a coroutine; await it (py-async:py-await).")
+            (equal flavour "asyncgen") doc)))
 
-(defun %wrapper-lambda (symbol binding name params doc package)
+(defun %wrapper-lambda (symbol binding name params doc package &optional result)
   "The NAMED-LAMBDA form calling BINDING's NAME. PARAMS: ((name kind default-p) …)
-or NIL (no signature: (&rest args), as PY-CALL)."
-  (flet ((spread (required)
-           (let ((rest (gensym "ARGS")))
-             `(sb-int:named-lambda ,symbol (,@required &rest ,rest)
-                ,doc
-                (%module-call-spread ,binding ,name (list* ,@required ,rest))))))
+or NIL (no signature: (&rest args), as PY-CALL). RESULT: NIL, or a function
+name called with the raw result and BINDING's options (the async system's
+coroutine wrappers, through the spec key :COROUTINE-RESULT)."
+  (labels ((call (form)
+             (if result
+                 `(funcall ',result (let ((*convert* nil)) ,form) (%binding-options ,binding))
+                 form))
+           (spread (required)
+             (let ((rest (gensym "ARGS")))
+               `(sb-int:named-lambda ,symbol (,@required &rest ,rest)
+                  ,doc
+                  ,(call `(%module-call-spread ,binding ,name (list* ,@required ,rest)))))))
     (let* ((kinds (mapcar #'second params))
            (variables (mapcar (lambda (p) (%parameter-symbol package (first p))) params))
            (required (loop for (nil kind default-p) in params for v in variables
@@ -333,10 +342,10 @@ or NIL (no signature: (&rest args), as PY-CALL)."
                        ,@(and var-keyword '(&allow-other-keys)))
                     ,doc
                     ,@(and keys `((declare (ignore ,@keys))))
-                    (%module-call ,binding ,name
-                                  (list* ,@required ,(optionals optional supplied))
-                                  ,(if (or keys var-keyword) rest nil)
-                                  ',key-names)))))))))
+                    ,(call `(%module-call ,binding ,name
+                                          (list* ,@required ,(optionals optional supplied))
+                                          ,(if (or keys var-keyword) rest nil)
+                                          ',key-names))))))))))
 
 (defun %compile-wrapper (form)
   (handler-bind ((sb-ext:compiler-note #'muffle-warning))
@@ -410,7 +419,9 @@ or NIL (no signature: (&rest args), as PY-CALL)."
                     (%define-function symbol
                                       (%compile-wrapper
                                        (%wrapper-lambda symbol binding name
-                                                        (mapcar #'%entry-list params) doc package))
+                                                        (mapcar #'%entry-list params) doc package
+                                                        (and (equal flavour "coroutine")
+                                                             (getf options :coroutine-result))))
                                       doc)))
               (push symbol symbols))))))
     ;; Names gone since the last introspection (a reload) go too.
@@ -430,10 +441,15 @@ or NIL (no signature: (&rest args), as PY-CALL)."
   (dolist (sub (%submodule-names binding))
     (let ((options (%binding-options binding)))
       (%define-python-module
-       (list :module (format nil "~A.~A" (%binding-module binding) sub)
-             :package (format nil "~A.~A" (%binding-package binding) (%module-package-name sub))
-             :prefix (getf options :prefix)
-             :reload (getf options :reload))
+       (list* :module (format nil "~A.~A" (%binding-module binding) sub)
+              :package (format nil "~A.~A" (%binding-package binding) (%module-package-name sub))
+              :prefix (getf options :prefix)
+              :reload (getf options :reload)
+              ;; Extension keys (the async system's wrappers) carry over.
+              (loop for (key value) on options by #'cddr
+                    unless (member key '(:module :package :only :except :prefix :reload
+                                         :submodules :functions))
+                      append (list key value)))
        :register nil)))
   (find-package (%binding-package binding)))
 
@@ -454,6 +470,20 @@ every START-PYTHON (REGISTER). → the package."
                                (lambda () (%materialize binding)))
         (when (python-running-p) (%materialize binding)))
     package))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun %module-spec (module &key package only except prefix reload submodules functions)
+    "The literal spec plist of DEFINE-PYTHON-MODULE's options (also used by
+the async system's DEFINE-PYTHON-ASYNC-MODULE, which appends its keys)."
+    (flet ((names (x) (mapcar #'string x)))
+      (list :module module
+            :package (and package (string package))
+            :only (names only)
+            :except (names except)
+            :prefix (and prefix (string prefix))
+            :reload (and reload t)
+            :submodules (if (eq submodules t) t (names submodules))
+            :functions (names functions)))))
 
 (defmacro define-python-module (module &key package only except prefix reload submodules functions)
   "Lisp functions for the Python MODULE's public names, in PACKAGE (a string
@@ -477,14 +507,7 @@ and working stubs exist from load time on, so callers compile without
 undefined-function warnings and run before introspection. A missing module
 signals PYTHON-MODULE-NOT-FOUND (restarts INSTALL-PYTHON-PACKAGE, RETRY,
 CONTINUE)."
-  (flet ((names (x) (mapcar #'string x)))
-    `(eval-when (:compile-toplevel :load-toplevel :execute)
-       (%define-python-module
-        '(:module ,module
-          :package ,(and package (string package))
-          :only ,(names only)
-          :except ,(names except)
-          :prefix ,(and prefix (string prefix))
-          :reload ,(and reload t)
-          :submodules ,(if (eq submodules t) t (names submodules))
-          :functions ,(names functions))))))
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (%define-python-module
+      ',(%module-spec module :package package :only only :except except :prefix prefix
+                             :reload reload :submodules submodules :functions functions))))

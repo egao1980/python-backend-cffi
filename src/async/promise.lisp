@@ -71,13 +71,14 @@ condition that crossed Python as lisp.LispError is signalled again (EQ);
 cancelled: PYTHON-TASK-CANCELLED. TIMEOUT (seconds): EVENT-PROTOCOL/PROMISES:
 AWAIT-TIMEOUT, and the task is cancelled (as asyncio.wait_for). A Lisp
 promise is waited on directly (WAIT-PROMISE). On the thread running the
-awaitable's loop: PY-AWAIT-ON-LOOP-THREAD (it would deadlock)."
+awaitable's loop: PY-AWAIT-ON-LOOP-THREAD (it would deadlock). In a Lisp
+async body the backend's pool counts this thread as blocked meanwhile."
   (if (typep awaitable 'blackbird:promise)
-      (evp:wait-promise awaitable :timeout timeout)
+      (call-blocking (lambda () (evp:wait-promise awaitable :timeout timeout)))
       (progn
         (%check-not-on-loop awaitable)
         (let ((promise (py-promise awaitable)))
           (handler-bind ((evp:await-timeout (lambda (c)
                                               (declare (ignore c))
                                               (evp:cancel-promise promise))))
-            (evp:wait-promise promise :timeout timeout))))))
+            (call-blocking (lambda () (evp:wait-promise promise :timeout timeout))))))))

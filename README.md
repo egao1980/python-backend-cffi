@@ -351,6 +351,7 @@ The stack's `gather` runs on an event loop, so it needs a backend
 | async generator written in Lisp | `(py-async-generator fn &key close executor)`: `fn` → `(values item more-p)` |
 | `async with m as x` | `(with-python-async-context ((x m)) …)`, `call-with-python-async-context` |
 | the loop | `(asyncio-loop)`, `(use-asyncio-loop loop)`, `(stop-asyncio-loop)`, `*stop-timeout*` |
+| a module of `async def`s | `(define-python-async-module module &key coroutines timeout …)`: see below |
 
 | Raised in | Seen as |
 | --- | --- |
@@ -369,8 +370,8 @@ Threading model:
   With `:loop`, promise callbacks then hop to that stack loop.
 - Lisp → Python: Lisp settles a `concurrent.futures.Future` from any thread;
   `lisp.Promise.__await__` wraps it for whatever loop awaits it.
-- Lisp async bodies and generator steps run on `*async-executor*` (default:
-  a 16-thread pool), never on the asyncio thread.
+- Lisp async bodies and generator steps run on `*async-executor*`, never on
+  the asyncio thread. Default: the backend's own pool, see below.
 
 Limits:
 
@@ -381,10 +382,37 @@ Limits:
   `py-await-on-loop-thread` instead of deadlocking: use `py-promise` there.
 - Cancel is cooperative: a blocking Lisp body sees `*cancel-token*`
   cancelled only when it checks.
-- Lisp bodies that `py-await` hold an executor thread while they wait:
-  nesting deeper than the pool size deadlocks (#14).
-- Module wrappers of `async def` return coroutines; nothing awaits them for
-  you (#16).
+- Nesting Lisp ↔ Python deeper than `*async-max-workers*` (256) waits for a
+  thread forever: use a `:timeout`. An executor of your own in
+  `*async-executor*` does not grow: there the limit is its worker count.
+
+The default pool grows while bodies wait (#14):
+
+- Up to `*async-workers*` (16) bodies run at once.
+- A body inside `py-await` counts as blocked: a queued body then gets a new
+  thread, up to `*async-max-workers*` (256) threads in all.
+- Threads beyond `*async-workers*` exit after `*async-keep-alive*` (30) idle
+  seconds. The three are read when the pool is made (first use).
+- `(call-blocking fn)` marks any other wait in a body the same way, e.g.
+  `(call-blocking (lambda () (wait-promise p)))`.
+
+Module wrappers that await (#16): `define-python-async-module` takes the
+options of `define-python-module`, plus `:coroutines` and `:timeout`. Plain
+functions are wrapped as in the core.
+
+```lisp
+(pa:define-python-async-module "pyb_demo" :package "DEMO-AWAIT" :only ("slow_add") :timeout 5)
+(demo-await:slow-add 1 2)                       ; → 3, awaited for you
+(pa:define-python-async-module "pyb_demo" :package "DEMO-PROMISE" :only ("slow_add")
+                               :coroutines :promise)
+(demo-promise:slow-add 1 2)                     ; a stack promise of 3
+```
+
+| `:coroutines` | an `async def` wrapper returns |
+| --- | --- |
+| `:await` (default) | its result: `py-await` with `:timeout` seconds (`nil`: no limit) |
+| `:promise` | a stack promise (`py-promise`) |
+| `:coroutine` | the coroutine, as `define-python-module` |
 
 ## Modules as packages
 
@@ -569,9 +597,9 @@ python-backend-py4cl2 (`python-running-elsewhere`, `restart-python`).
 | iteration | done (lazy proxies, `py-generator`) | done (`do-python`, `py-iterator`) |
 | context managers | n/a | done (`with-python-context`) |
 | zero-copy arrays | done for `:static` / `:foreign`; pinned `:lisp` buffers not yet (#11) | done (`py-buffer`) |
-| async | done (`py-async-function`, `lisp.Promise`); nesting bounded by the pool (#14) | done (`py-await`, `py-promise`) |
+| async | done (`py-async-function`, `lisp.Promise`); nesting grows the pool | done (`py-await`, `py-promise`) |
 | async iteration, async with | done | done |
-| modules as packages | n/a | done; async-aware wrappers not yet (#16) |
+| modules as packages | n/a | done; async-aware wrappers in `define-python-async-module` |
 | subclass a Python class | n/a | done (`define-python-class`) |
 | CLOS classes as Python types | done, opt in (`py-export-class`) | n/a |
 | free-threaded builds | done on Linux, macOS and Windows | done |

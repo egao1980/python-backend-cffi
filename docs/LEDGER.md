@@ -620,3 +620,28 @@ cl-repository#398.
 - #8: CI leg `newest-sbcl`: the newest `roswell/sbcl_bin` release, looked up per run (2.6.11
   today), installed on the VM (`ci-image: ""`: ci-base carries the pinned 2.6.7). Green on
   2.6.11 x86-64; local 2.6.11 arm64 green too.
+
+## ASYNC lane: growing pool, async module wrappers (2026-12-10)
+
+#14, nesting bounded by the pool:
+
+- New `src/async/pool.lisp`: the default executor of Lisp async bodies is now the
+  backend's own pool (it replaces the fixed `cl-stack-executors` thread pool).
+- `py-await` (and `call-blocking`) mark a pool thread as blocked; a queued body then gets a
+  new thread when fewer than `*async-workers*` (16) are busy and unblocked.
+- Cap: `*async-max-workers*` (256) threads. Extra threads exit after `*async-keep-alive*`
+  (30 s) idle. All three read when the pool is made.
+- An executor in `*async-executor*` is used as before and does not grow.
+- Compensation belongs in cl-stack-executors: egao1980/cl-stack-executors#4.
+- Tests `tests/async/pool-test.lisp`: 6 levels on a 2-worker pool, peak ≤ cap, shrinks
+  back to 2; 20 levels on the default pool; cap 3 holds (the outer wait times out); flat
+  load stays at 2 threads; a queued job cancelled never runs.
+
+#16, async-aware module wrappers:
+
+- `py-async:define-python-async-module`: `define-python-module` options plus
+  `:coroutines :await | :promise | :coroutine` and `:timeout`.
+- Core seam only (no async dependency): spec keys `:coroutine-result` (a function name,
+  called with the raw coroutine and the spec) and `:coroutine-doc`; `%module-spec` builds
+  the spec for both macros; submodules inherit extension keys.
+- Tests in `tests/async/module-test.lisp` and `tests/async/readme-test.lisp`.

@@ -55,9 +55,11 @@
   :components ((:file "package")
                (:file "conditions")
                (:file "loop")
+               (:file "pool")
                (:file "promise")
                (:file "awaitable")
-               (:file "iteration"))
+               (:file "iteration")
+               (:file "modules"))
   :in-order-to ((test-op (test-op "python-backend-cffi/tests"))))
 
 (defsystem "python-backend-cffi/tests"
@@ -91,6 +93,7 @@
                 :components ((:file "package")
                              (:file "await-test")
                              (:file "awaitable-test")
+                             (:file "pool-test")
                              (:file "cancel-test")
                              (:file "iteration-test")
                              (:file "stack-test")

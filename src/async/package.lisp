@@ -20,6 +20,12 @@
    #:define-python-async-function
    #:*cancel-token*
    #:*async-executor*
+   #:*async-workers*
+   #:*async-max-workers*
+   #:*async-keep-alive*
+   #:call-blocking
+   ;; modules
+   #:define-python-async-module
    ;; iteration, context managers
    #:py-async-iterator
    #:do-python-async
