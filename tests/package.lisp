@@ -44,7 +44,9 @@
 (defun cleanup ()
   "Delete this run's venvs (after STOP-PYTHON)."
   (when *venv-root*
-    (uiop:delete-directory-tree *venv-root* :validate t :if-does-not-exist :ignore)))
+    ;; Windows keeps extension DLLs (numpy's .pyd) locked until the process exits.
+    (handler-case (uiop:delete-directory-tree *venv-root* :validate t :if-does-not-exist :ignore)
+      (file-error (e) (format t "~&;; venvs left behind: ~A~%" e)))))
 
 (defun %start-for-tests ()
   (setf *venv-root* (fresh-directory "venvs"))

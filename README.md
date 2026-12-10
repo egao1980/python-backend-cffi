@@ -3,8 +3,9 @@
 Embedded CPython for Common Lisp, through CFFI only: no C compiler, no
 `python3-config`, no shim. The interpreter comes from the venv
 [asdf-python](https://github.com/egao1980/asdf-python) made. Status: alpha:
-calls into Python and Python calling Lisp (callbacks, proxies). Buffers, async
-and module wrappers come next. SBCL only (x86-64, arm64).
+calls into Python, Python calling Lisp (callbacks, proxies), the object
+protocol, iteration, context managers and zero-copy arrays. Async and module
+wrappers come next. SBCL only (x86-64, arm64).
 
 ```lisp
 (defsystem "music-analysis"
@@ -55,6 +56,8 @@ needs `libpython3.x`. To pin one: `ASDF_PYTHON=3.14t` with uv, and
 | `(py-method object name &rest args)` | Call a method |
 | `(py-attr object name &key raw)`, `(setf py-attr)` | Attributes |
 | `(py-release object)`, `(py-drain-releases)` | Drop a reference now; flush collected ones |
+| `(py-funcall callable &rest args)` | Call with positional arguments only (keywords are values) |
+| `(py-apply callable args &optional kwargs)` | `callable(*args, **kwargs)`: `args` a list, `kwargs` a plist or hash table (keys keywords or strings) |
 | `(py-function fn &key name doc)` | A Python callable calling `fn` |
 | `(py-proxy object)` | `object` as a `lisp.Object` proxy, even a list or hash table |
 
@@ -83,6 +86,127 @@ A string as `object` / `callable` is a name to look up, not a str value.
 decref is queued and done by the next call into Python, on whatever thread
 holds the GIL, never from the GC's thread.
 
+## Objects
+
+The first argument is a designator, as for `py-attr`: a `python-object`, a
+name string, or another Lisp value (converted). Operands, keys and items are
+values (a string is a `str`). Results convert by the rules above; `:raw t` or
+`*convert*` `nil` keep the `python-object`.
+
+| Function | Python |
+| --- | --- |
+| `(py-item o key &key raw)`, `(setf py-item)`, `(py-delete-item o key)` | `o[key]`, `o[key] = v`, `del o[key]` |
+| `(py-length o)`, `(py-contains o x)` | `len(o)`, `x in o` |
+| `(py-str o)`, `(py-repr o)` | `str(o)`, `repr(o)` (Lisp strings) |
+| `(py-hash o)`, `(py-true-p o)` | `hash(o)`, `bool(o)` |
+| `(py-equal a b)` | `a == b` as T / NIL |
+| `(py-compare op a b &key raw)` | `:< :<= := :/= :> :>=`, rich comparison (numpy gives an array) |
+| `(py-operator op a &optional b)` | `:+ :- :* :/ :// :% :** :@ :<< :>> :& :\| :^`, unary `:neg :pos :invert :abs` |
+| `py+ py- py* py/ py// py% py** py-neg py-abs` | the same, named |
+| `(py-isinstance o class)`, `(py-type o)`, `(py-dir o)` | `isinstance` (class: a designator, `"int"`), `type`, `dir` |
+
+`print-object` shows `repr`, cut at `*python-print-length*` (120)
+characters; a failing `repr` prints `?`, never an error.
+
+```lisp
+(py:py-item (py:py-eval "{'a': 1}" :raw t) "a")   ; → 1
+(py:py+ "a" "b")                                  ; → "ab"
+(py:py-compare :< 1 2)                            ; → T
+(py:py-apply "max" '(3 9 4))                      ; → 9
+(py:py-apply "sorted" '((3 1 2)) '(:reverse t))   ; → (3 2 1)
+```
+
+## Iteration
+
+```lisp
+(py:do-python (x (py:py-call "range" 3)) (print x))   ; as DOLIST
+(let ((next (py:py-iterator "my_generator")))          ; a closure
+  (funcall next)                                       ; → item, T … then NIL, NIL
+  (funcall next :close))                               ; stop early
+(py:py-generator (let ((i 0)) (lambda () (if (< i 3) (values (incf i) t) (values nil nil)))))
+```
+
+- `do-python` and `py-iterator` take any iterable. Leaving `do-python` early
+  (`return`, `throw`, an error) calls the iterator's `close()` when it has one,
+  so a generator's `finally` runs then, not at a later GC. `:close` does the
+  same for `py-iterator`.
+- From Python, `iter()` of a Lisp list, vector or hash table proxy is a lazy
+  `lisp.Iterator`: lists and vectors are walked in place (items added during
+  the loop are seen), hash tables yield keys taken at `iter()` time, converted
+  one by one; a size change raises `RuntimeError`, as for `dict`.
+- `py-generator` turns a closure returning `(values item more-p)` into a Python
+  iterator; it is not called again once it stopped, and runs without the GIL.
+
+## Context managers
+
+```lisp
+(py:with-python-context ((f (py:py-call "open" "data.txt")))
+  (py:py-method f "read"))
+```
+
+`with-python-context` = `with`. `var` gets `__enter__`'s value; several
+bindings nest. Exits:
+
+| Body leaves by | `__exit__` gets | A true result |
+| --- | --- | --- |
+| normal return | `None, None, None` | ignored |
+| `python-error` | that exception | suppresses it (the form returns NIL) |
+| a Lisp error | `lisp.LispError` (`.condition`) | suppresses it |
+| `throw`, `return-from`, `go`, a restart | `lisp.LispUnwind` | ignored: the exit always goes on |
+
+An error calls `__exit__` when it leaves the body's own handlers, before
+outer handlers run (as in Python). If an outer handler then resumes the body
+through a restart, the context stays exited.
+
+## Zero-copy arrays
+
+Both ways go through [buffer-protocol](https://github.com/egao1980/buffer-protocol)
+(package `stack-buffer`), with no copy.
+
+```lisp
+;; Python → Lisp
+(stack-buffer:with-buffer (b (py:py-buffer (py:py-eval "np.zeros((2, 3))" :raw t) :writable t))
+  (setf (stack-buffer:buffer-ref b 4) 1d0)      ; numpy sees it
+  (py:py-buffer-shape b))                       ; → (2 3)
+
+;; Lisp → Python
+(let ((b (stack-buffer:make-buffer 6 :element-type :f64 :kind :static)))
+  (py:py-call "numpy.asarray" (py:py-memoryview b :shape '(2 3))))   ; float64 (2, 3), same memory
+```
+
+| Function | Does |
+| --- | --- |
+| `(py-buffer o &key writable)` | A `:foreign` stack buffer over `o`'s memory (`PyObject_GetBuffer`). `bytes` give a read-only one |
+| `(py-buffer-shape b)`, `(py-buffer-strides b)`, `(py-buffer-format b)` | Dimensions, byte strides, struct format |
+| `(py-memoryview b &key shape)` | A `memoryview` over a `:static` / `:foreign` stack buffer, C order |
+
+| Format | Element type |
+| --- | --- |
+| `b h i l q n` / `B H I L Q N c ?` | `:i8 … :i64` / `:u8 … :u64`, by itemsize |
+| `f`, `d` | `:f32`, `:f64` |
+| native byte order only (`@ =` or no prefix, `<` / `>` when it is the host's) | |
+
+Lifetimes:
+
+- `py-buffer`: the view holds the exporter. A `bytearray` can't resize until
+  the stack buffer is released (`stack-buffer:release`, `with-buffer`); then
+  `PyBuffer_Release` runs at once. A view the GC collects (`buffer-leaked`
+  warning) is released through the decref queue, never from the finalizer
+  thread.
+- `py-memoryview`: a `lisp.Buffer` exporter (type slots `bf_getbuffer` /
+  `bf_releasebuffer`) holds its own slice of the stack buffer. Every
+  memoryview, slice or numpy array made from it keeps the exporter alive;
+  when Python drops the last one, the slice is released. So the Lisp side may
+  release its buffer first: the memory lives until Python is done.
+- `:lisp` buffers live in the moving heap: `py-memoryview` refuses them.
+
+| Condition | When | Restart |
+| --- | --- | --- |
+| `python-buffer-not-contiguous` | not C-contiguous (`a.T`, `mv[::2]`) | `copy-buffer`: a C-ordered Lisp-owned copy |
+| `python-buffer-format-unsupported` | other formats (`e`, structs) | `use-octets`: the same memory as `:u8` |
+| `python-buffer-movable` | `py-memoryview` of a `:lisp` buffer | `copy-buffer`: export a `:static` copy |
+| `python-buffer-shape-mismatch` | `:shape` does not hold the elements | |
+
 ## Python calls Lisp
 
 ```lisp
@@ -100,7 +224,7 @@ while the Lisp body runs. Lisp float traps apply inside the callback.
 
 Other Lisp objects go as `lisp.Object` proxies: attributes are slots
 (`p.first_name` ↔ `first-name`), `len` / `[]` / iteration for sequences and
-hash tables (iteration is a snapshot; keys for hash tables), `repr` is
+hash tables (lazy; keys for hash tables, see Iteration), `repr` is
 `prin1`, `==` and `hash` by identity, calling a `lisp.Function` funcalls. The
 object stays alive while Python holds a proxy.
 
@@ -120,7 +244,8 @@ unwind ever crosses C frames.
 The module `lisp` is importable inside the interpreter:
 `lisp.eval("(+ 1 2)")`, `lisp.function("cl:list")`,
 `lisp.symbol_value("*print-base*")` (names read in `CL-USER`),
-`lisp.LispError`, `lisp.LispUnwind`, `lisp.Object`, `lisp.Function`.
+`lisp.LispError`, `lisp.LispUnwind`, `lisp.Object`, `lisp.Function`,
+`lisp.Iterator`, `lisp.Buffer`.
 
 ## Threads
 
@@ -139,6 +264,7 @@ free-threaded builds calls run in parallel.
 | `python-not-running` | a call with no interpreter | |
 | `python-not-found`, `no-shared-libpython`, `unsupported-python-version`, `python-library-mismatch`, `python-init-failed` | start | |
 | `python-object-released`, `odd-keyword-arguments` | arguments | |
+| `python-buffer-*` | zero-copy arrays, see above | `copy-buffer`, `use-octets` |
 | `lisp-exit-lost` | a `lisp.LispUnwind` raised again after its target is gone | |
 
 All are `python-backend-error`. One interpreter per image. CPython does not
@@ -152,7 +278,9 @@ cl-repo test                                     # uv's default Python (3.13+)
 PYTHON_BACKEND_CFFI_PYTHON=3.14t UV_PYTHON_PREFERENCE=only-managed cl-repo test
 ```
 
-The suite starts Python once per process, so run it once per version. It
+The suite starts Python once per process, so run it once per version.
+`PYTHON_BACKEND_CFFI_NUMPY=1` installs numpy (binary wheel) into the test venv
+for the numpy test; without it that test is skipped (CI sets it). It
 needs uv: it builds a wheel offline and installs it into a fresh venv through
 a fixture system. CI runs three OSes on 3.14 plus Linux × 3.13, 3.14, 3.15,
 3.14t, 3.15t, all uv-managed.
