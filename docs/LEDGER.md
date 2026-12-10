@@ -503,3 +503,93 @@ Closed by PR #15: #4, #7, #13.
   compiled before Python starts get reader errors. Document in the release README example.
 - Wrapping numpy costs ~1 s at each start (1.9 s on free-threaded builds locally): no cache by
   design (fasls carry no module contents). A cache keyed by module version could be a later issue.
+
+## P6: release (2026-12-10)
+
+PRs #19 (0.1.0) and #20 (0.1.1). Done:
+
+- API review: the import restart is `asdf:retry` (workspace rule; `retry` no longer exported).
+  `lisp-value-not-convertible` removed (nothing signals it since P2). Other names match
+  asdf-python and python-backend-py4cl2 (`python-running-elsewhere` + `running` / `wanted`,
+  `restart-python`, `continue`). Every export documented: test `exports-documented` checks
+  docstrings (condition readers count through their documented condition). Undocumented
+  low-level exports got a README table.
+- Non-SBCL or another CPU: `src/package.lisp` stops at load with "python-backend-cffi needs
+  SBCL on x86-64 or arm64; this is ECL arm64." (checked with ECL).
+- README rewritten as one document (example first, interop table, limits, low level).
+  `tests/readme-test.lisp` and `tests/async/readme-test.lisp` run its examples;
+  `readme-asd-example` evaluates the README's `.asd` form.
+- `.asd`: `:properties (:cl-repo (:provides ("python-backend-cffi" "python-backend-cffi/async")))`.
+- 0.1.0 published, then 0.1.1: the consumer smoke test failed at `defsystem` because the
+  README example (unchanged since P1) named both components `"python"` (ASDF: "multiple
+  components are given same name"). Fixed the example, added `readme-asd-example`, bumped.
+
+Evidence, local (macOS arm64, SBCL 2.6.11, one process each, sequential,
+`PYTHON_BACKEND_CFFI_NUMPY=1`), 0.1.1 tree, 4 suites, 690 passed checks, no skips:
+
+```
+3.13:  All 4 tests passed; Python 3.13.18 (PYTHON-3.13)
+3.14:  All 4 tests passed; Python 3.14.10 (PYTHON-3.14)
+3.15:  All 4 tests passed; Python 3.15.2 (PYTHON-3.15)
+3.14t: All 4 tests passed; Python 3.14.10 (PYTHON-3.14T)
+3.15t: All 4 tests passed; Python 3.15.2 (PYTHON-3.15T)
+```
+
+CI, all 8 legs green (ubuntu × 3.13 / 3.14 / 3.15 / 3.14t / 3.15t, ubuntu / macOS self-hosted /
+windows on 3.14; README tests and numpy ran on every leg): PR #19 run 48470780805, PR #20 run
+48471730673.
+
+Publish: 0.1.0 run 48471153204, 0.1.1 run 48472080007.
+
+```
+$ cl-repo info python-backend-cffi:0.1.1
+Image Index for egao1980/cl-systems/python-backend-cffi:0.1.1
+  org.opencontainers.image.version: 0.1.1
+  dev.common-lisp.system.provides: python-backend-cffi,python-backend-cffi/async
+```
+
+Consumer smoke (scratch dir outside the workspace; `pbc-smoke.asd` with
+`:python-requirements` numpy + `:cffi-python`, depends on `python-backend-cffi/async`;
+`cl-repo test`, registry only; lock: python-backend-cffi 0.1.1, event-protocol 0.7.0,
+cl-stack-executors 0.2.0, blackbird 0.5.2):
+
+```
+Installed python-backend-cffi 0.1.1 to ~/.local/share/cl-repository/systems/python-backend-cffi/0.1.1/
+python-backend-cffi 0.1.1, Python 3.15.2 (PYTHON-3.15)
+from ~/.local/share/cl-repository/systems/python-backend-cffi/0.1.1/
+call math.sqrt(16): 4.0d0 ok
+callback map(lambda): (10 20 30) ok
+numpy sum after a Lisp write: 25.0d0 ok
+numpy fill seen by Lisp: 2.0d0 ok
+py-await slow_add(1, 2): 3 ok
+smoke: all ok
+```
+
+cl-workspace `repos.manifest`: egao1980/cl-workspace#203 (merged).
+
+Deviations from the plan:
+
+- Released as 0.1.1 (0.1.0 is published too; its README `.asd` example is wrong).
+- `asdf:retry` here; asdf-python still uses its own internal `retry` symbol (asdf-python#10).
+
+Open: #3 (free-threaded Windows CI), #8 (SBCL internals recheck), #11 (pinned `:lisp`
+buffers), #14 (async nesting bounded by the pool), #16 (async-aware module wrappers),
+#17 (new: CLOS classes as Python types), #18 (new: cache module introspection);
+asdf-python#10 (new); cl-repository#398.
+
+## What D1 (docs) needs
+
+- `python-backend-cffi` 0.1.1 (`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.1.1`):
+  CPython embedded in SBCL through CFFI only; no C compiler, no shim. Interpreter from uv via
+  asdf-python (`:python-requirements` + `:cffi-python` in the `.asd`; `:python-version`).
+- Python 3.13, 3.14, 3.15 and free-threaded 3.14t / 3.15t; Linux, macOS, Windows (3.14 tested).
+- Calls: `py-call`, `py-eval`, `py-exec`, `py-attr`, `py-method`, object protocol (`py-item`,
+  `py+`, …), `do-python`, `with-python-context`.
+- Python → Lisp: Lisp functions as callables from any thread, `py-proxy`, the `lisp` module;
+  errors map both ways (`eq` condition back), non-local exits cross Python frames.
+- Zero-copy arrays both ways through buffer-protocol (`py-buffer`, `py-memoryview`), numpy tested.
+- Async system `python-backend-cffi/async`: `py-await`, `py-promise` on event-protocol promises,
+  `py-async-function`, async iteration / `async with`.
+- Modules as Lisp packages (`define-python-module`), Python classes in Lisp (`define-python-class`).
+- Limits: SBCL x86-64 / arm64 only; one interpreter per image, `stop-python` final; numpy
+  wrapping ~1 s per start; sibling `python-backend-py4cl2` covers other Lisps (subprocess).
