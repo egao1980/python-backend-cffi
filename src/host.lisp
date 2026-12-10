@@ -65,6 +65,18 @@ Default: no change (Lisp code runs with the traps masked).")
   (:method ((host python-host) function)
     (funcall function)))
 
+;;; Starting Python
+
+(defgeneric host-check-python (host version-list free-threaded)
+  (:documentation "Called by START-PYTHON before libpython loads, with the
+venv's Python version (a list such as (3 13 5)) and whether it is a
+free-threaded build. Signal HOST-CANNOT-RUN-PYTHON (with a CONTINUE restart)
+when this host cannot run that Python safely as the Lisp is set up now (ABCL:
+Python 3.13 with small Java thread stacks). Default: nothing.")
+  (:method ((host python-host) version-list free-threaded)
+    (declare (ignore version-list free-threaded))
+    nil))
+
 ;;; Threads
 
 (defgeneric host-thread-stack-bounds (host)
@@ -207,6 +219,13 @@ signature. Default: CFFI:GET-CALLBACK.")
   (:method ((host python-host) name)
     (cffi:get-callback name)))
 
+(defvar *boundary-callbacks* '()
+  "Names of the callbacks whose body runs behind the callback boundary
+(DEFINE-PYTHON-CALLBACK). Only these call HOST-ATTACH-CALLBACK-THREAD and arm
+the detach sentinel; a host that keeps foreign threads attached does so for
+these only (others, such as tp_dealloc, may run on a thread after its
+sentinel fired).")
+
 (defvar *python-callbacks* '()
   "(name return-type arg-types) of every callback the core and its users
 defined, newest first.")
@@ -251,6 +270,13 @@ unknown), for a host whose compiled functions do not keep theirs. Default:
     (setf (fdefinition symbol) function)
     (setf (documentation symbol 'function) doc)
     symbol))
+
+(defgeneric host-class-slot-names (host class)
+  (:documentation "Names of the slots of CLASS (finalized), a standard or
+structure class. Default: CLOSER-MOP:SLOT-DEFINITION-NAME of each
+CLOSER-MOP:CLASS-SLOTS.")
+  (:method ((host python-host) class)
+    (mapcar #'c2mop:slot-definition-name (c2mop:class-slots class))))
 
 (defgeneric host-fasl-type (host)
   (:documentation "Pathname type of the files HOST-COMPILE-FILE writes (the

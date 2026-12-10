@@ -172,6 +172,9 @@ Any call into Python does this too."
 
 (defmacro define-python-callback (name return-type (&rest args) &body body)
   "A C callback (through the host) whose BODY runs behind the callback boundary."
-  `(define-foreign-callback ,name ,return-type ,args
-     (%call-from-python (lambda () ,@body)
-                        ,(if (eq return-type :pointer) '(cffi:null-pointer) -1))))
+  `(progn
+     (define-foreign-callback ,name ,return-type ,args
+       (%call-from-python (lambda () ,@body)
+                          ,(if (eq return-type :pointer) '(cffi:null-pointer) -1)))
+     (pushnew ',name *boundary-callbacks*)
+     ',name))

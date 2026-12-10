@@ -4,9 +4,9 @@ Embedded CPython for Common Lisp, through CFFI: no `python3-config`, and no
 C compiler except on ECL (a small C shim, built at load). Python runs inside the Lisp image, in the venv
 [asdf-python](https://github.com/egao1980/asdf-python) made. Calls go both
 ways, arrays are shared without a copy, and asyncio meets the stack's
-promises. Runs on SBCL, CCL and ECL (x86-64, arm64); an ABCL host is
-planned (see [Lisp implementations](#lisp-implementations)). Alpha: the API
-may still change.
+promises. Runs on SBCL, CCL and ECL (x86-64, arm64) and on ABCL (JVM, through
+JNA); see [Lisp implementations](#lisp-implementations). Alpha: the API may
+still change.
 
 ```lisp
 (defsystem "music-analysis"
@@ -648,7 +648,7 @@ python-backend-py4cl2 (`python-running-elsewhere`, `restart-python`).
 | values (numbers, strings, lists, dicts …) | done | done |
 | other objects | done (`lisp.Object` proxies) | done (`python-object`) |
 | errors | done (`lisp.LispError`, `eq` back) | done (`python-error`) |
-| non-local exits through Python frames | done where the host has `:exact-exits` (SBCL, CCL, ECL; recheck per release: #8, `ccl-exits-test`, `ecl-exits-test`) | n/a |
+| non-local exits through Python frames | done where the host has `:exact-exits` (SBCL, CCL, ECL, ABCL; recheck per release: #8, `ccl-exits-test`, `ecl-exits-test`, `abcl-exits-test`) | n/a |
 | iteration | done (lazy proxies, `py-generator`) | done (`do-python`, `py-iterator`) |
 | context managers | n/a | done (`with-python-context`) |
 | zero-copy arrays | done (`py-memoryview`; `:lisp` buffers in `with-python-view`) | done (`py-buffer`) |
@@ -668,15 +668,15 @@ packages, same API.
 
 | | SBCL | CCL | ECL | ABCL |
 | --- | --- | --- | --- | --- |
-| status | done (x86-64, arm64) | done, 1.14 (x86-64, arm64) | done, 26.5.5 (x86-64, arm64; a C shim, needs a C compiler) | planned (spike: works, JNA, a small Java class) |
-| `:exact-exits` | yes | yes (the exit's catch frame; `ccl-exits-test` guards the internals) | yes (ECL frame stack, in the C shim; `ecl-exits-test` guards the internals) | yes in the spike (catch the Java `ControlTransfer`, rethrow it later) |
+| status | done (x86-64, arm64) | done, 1.14 (x86-64, arm64) | done, 26.5.5 (x86-64, arm64; a C shim, needs a C compiler) | done, 1.9.3 on JDK 21+ (CFFI over JNA 5; no Java source, no build step) |
+| `:exact-exits` | yes | yes (the exit's catch frame; `ccl-exits-test` guards the internals) | yes (ECL frame stack, in the C shim; `ecl-exits-test` guards the internals) | yes (a helper class catches the Java `ControlTransfer` and throws it again later; `abcl-exits-test` guards the internals) |
 | `:pinned-views` | yes | no (only a GC-wide lock) | no, not needed (`:stable-lisp-buffers`) | no |
 | `:stable-lisp-buffers` | no (moving GC) | no | yes (Boehm does not move) | no (copies) |
-| `:foreign-thread-callbacks` | yes | Linux, FreeBSD x86-64 only (macOS: a CCL hang, see Limits) | yes, through C trampolines (thread imported at its first call, released when it ends) | yes (one JVM thread per Python thread, detached when it ends) |
-| zero-copy `:static` / `:foreign` | yes | yes | yes | `:foreign` (`:static :f64` fails in buffer-protocol on ABCL) |
-| float traps | masked around calls | masked around calls (x86-64); none on arm64 | masked around calls | none (JVM) |
+| `:foreign-thread-callbacks` | yes | Linux, FreeBSD x86-64 only (macOS: a CCL hang, see Limits) | yes, through C trampolines (thread imported at its first call, released when it ends) | yes (JNA attaches a Python thread once, detaches it when Python ends it) |
+| zero-copy `:static` / `:foreign` | yes | yes | yes | yes (buffer-protocol 0.3.1: `:static` past `:u8 :u16 :u32` is foreign memory) |
+| float traps | masked around calls | masked around calls (x86-64); none on arm64 | masked around calls | nothing to mask: C code runs with the JVM's FPU state, which never traps |
 | stack bounds for CPython 3.14+ | SBCL's own C stack | nothing needed | nothing needed (host threads get 8 MiB+ stacks) | pthread stack minus the JVM guard zones |
-| tested (CI) | Linux, macOS, Windows × 3.13–3.15t | Linux x86-64 × 3.14, 3.14t; macOS arm64 × 3.14 (local: 3.13–3.15t) | Linux x86-64 × 3.14, 3.14t; macOS arm64 × 3.14 (self-hosted Mac; local: 3.13, 3.14, 3.15, 3.14t, 3.15t) | |
+| tested (CI) | Linux, macOS, Windows × 3.13–3.15t | Linux x86-64 × 3.14, 3.14t; macOS arm64 × 3.14 (local: 3.13–3.15t) | Linux x86-64 × 3.14, 3.14t; macOS arm64 × 3.14 (self-hosted Mac; local: 3.13, 3.14, 3.15, 3.14t, 3.15t) | Linux x86-64 × 3.14, 3.14t (local macOS arm64: 3.14, 3.15, 3.14t, 3.15t; 3.13 with `-Xss8m`) |
 
 `(py:host-capabilities)` lists what the running host has. Without a
 capability: exits end as `lisp-exit-lost`; `:lisp` buffers signal
@@ -712,9 +712,9 @@ load. The null host (`python-host` itself) runs every default.
 
 ## Limits
 
-- SBCL, CCL and ECL, x86-64 and arm64: other Lisps need a host (see
-  [Lisp implementations](#lisp-implementations)). Loading on another Lisp
-  stops with "needs SBCL, CCL or ECL on x86-64 or arm64".
+- SBCL, CCL and ECL on x86-64 and arm64, and ABCL: other Lisps need a host
+  (see [Lisp implementations](#lisp-implementations)). Loading on another
+  Lisp stops with "needs SBCL, CCL or ECL on x86-64 or arm64, or ABCL".
 - CCL limits:
   - no pinned views: `with-python-view` of a `:lisp` buffer takes
     `copy-buffer`; use `:static` buffers for zero-copy;
@@ -739,6 +739,26 @@ load. The null host (`python-host` itself) runs every default.
   - call `stop-python` before `ext:quit` once async code has run: `ext:quit`
     kills threads that wait on a condition variable, and ECL then fails to
     unwind them (the async pool's idle threads; #44).
+- ABCL limits:
+  - JDK 21 or later, started with `--enable-native-access=ALL-UNNAMED`
+    (JNA); needs trivial-features 1.0.1+ (1.0 makes CFFI's `:size` 4 bytes
+    on a 64-bit JVM: loading the host stops with `host-build-failed`);
+  - no pinned views and no stable Lisp buffers (Java arrays move and have no
+    address): `with-python-view` of a `:lisp` buffer takes `copy-buffer`;
+  - Python 3.13 has no stack bounds API and counts C recursion instead: it
+    needs Java thread stacks of 8 MiB (`-Xss8m`). Without them `start-python`
+    signals `host-cannot-run-python` (restart `continue` starts it anyway);
+  - Lisp code in callbacks keeps ABCL's own float checks (overflow and
+    underflow only, one switch for all threads; division by zero gives an
+    infinity);
+  - finalizers run on ABCL's finalizer thread (`host-finalizer-thread-p`);
+  - a stack overflow inside a callback reaches the caller as a
+    `storage-condition`; the host repairs ABCL's frame stack after it.
+    Outside callbacks a stack overflow can still damage that stack and a
+    later backtrace fails (an ABCL bug, #49);
+  - `abcl-exits-test` checks the ABCL and JNA internals the host uses
+    (LispThread fields, control transfers, `Native.detach`); recheck it on
+    each ABCL or JNA release.
 - One interpreter per image. `stop-python` is final: CPython does not
   re-initialise reliably (extension modules keep state).
 - Python code that catches `lisp.LispUnwind` (a bare `except BaseException`)
@@ -770,15 +790,19 @@ x86-64 × 3.14, 3.14t and on a self-hosted Mac (arm64) × 3.14; on CCL,
 `ros -L ccl-bin/1.14 +Q -- <client>/roswell/cl-repo.ros test`. ECL 26.5.5
 runs on Linux x86-64 × 3.14, 3.14t and on the self-hosted Mac × 3.14
 (`ecl-exits-test` guards its exit internals); locally run `cl-repo ecl`, then `(asdf:test-system
-"python-backend-cffi/tests")`. Tests that need a host
+"python-backend-cffi/tests")`. ABCL 1.9.3 runs on Linux x86-64 × 3.14,
+3.14t (`abcl-exits-test` guards the ABCL and JNA internals); locally run
+`cl-repo abcl` with JNA on the classpath and `--enable-native-access=ALL-UNNAMED`,
+and `-Xss8m` for Python 3.13. Tests that need a host
 capability skip with a message naming it; `host-test` checks the core has no
 `sb-` symbols and runs a null host (defaults only) next to the real one.
 
 ## OCI
 
-`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.5.0` (provides
+`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.6.0` (provides
 `python-backend-cffi`, `python-backend-cffi/core`, `python-backend-cffi/sbcl`,
-`python-backend-cffi/ccl`, `python-backend-cffi/ecl`, `python-backend-cffi/no-host` and
+`python-backend-cffi/ccl`, `python-backend-cffi/ecl`, `python-backend-cffi/abcl`,
+`python-backend-cffi/no-host` and
 `python-backend-cffi/async`).
 
 ## License

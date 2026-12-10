@@ -113,6 +113,23 @@ jobs:
         PYTHON_BACKEND_CFFI_NUMPY=1
         UV_PYTHON_PREFERENCE=only-managed
 
+  # ABCL 1.9.3 on Linux x86-64 (src/hosts/abcl.lisp): CFFI over JNA, exits
+  # through the emitted boundary classes, Python threads attached by JNA.
+  abcl-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.14", "3.14t"]
+    uses: egao1980/cl-repository/.github/workflows/test-system-impl.yml@main
+    with:
+      lisp: abcl-bin
+      uv: "true"
+      client-tree: install
+      env: |
+        PYTHON_BACKEND_CFFI_PYTHON=${{ matrix.python }}
+        PYTHON_BACKEND_CFFI_NUMPY=1
+        UV_PYTHON_PREFERENCE=only-managed
+
   # macOS: self-hosted first (cl-repository#253). The CCL leg runs only on the
   # self-hosted Mac: native arm64 CCL 1.14 there. Hosted macOS gets an x86-64
   # CCL that cannot load uv's arm64 libpython, so without the Mac it is skipped.

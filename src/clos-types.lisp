@@ -101,7 +101,7 @@ def set_bases(cls, bases):
   (let ((class (class-of object)))
     (unless (c2mop:class-finalized-p class)
       (c2mop:finalize-inheritance class))
-    (let ((names (mapcar #'c2mop:slot-definition-name (c2mop:class-slots class)))
+    (let ((names (host-class-slot-names *host* class))
           (wanted (%export-slots export)))
       (if (eq wanted t) names (intersection names wanted)))))
 

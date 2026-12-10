@@ -193,3 +193,16 @@ compiles) could not be built.")
   (:report (lambda (c s)
              (format s "The ~A host of python-backend-cffi could not be built: ~A"
                      (host-build-failed-host c) (host-build-failed-reason c)))))
+
+(define-condition host-cannot-run-python (python-backend-error)
+  ((host :initarg :host :reader host-cannot-run-python-host)
+   (version :initarg :version :reader host-cannot-run-python-version
+            :documentation "The Python version, a list (3 13 …).")
+   (reason :initarg :reason :reader host-cannot-run-python-reason))
+  (:documentation "START-PYTHON: the host cannot run this Python safely as the
+Lisp is set up now (HOST-CHECK-PYTHON). Restart CONTINUE starts it anyway.")
+  (:report (lambda (c s)
+             (format s "The ~A host cannot run Python ~{~D~^.~} safely here: ~A"
+                     (host-name (host-cannot-run-python-host c))
+                     (subseq (host-cannot-run-python-version c) 0 2)
+                     (host-cannot-run-python-reason c)))))

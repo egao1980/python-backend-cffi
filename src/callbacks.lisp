@@ -143,7 +143,7 @@ counterpart: a list or hash table stays shared, not copied."
       (unless (c2mop:class-finalized-p class)
         (c2mop:finalize-inheritance class))
       (find-if (lambda (slot) (string-equal wanted (symbol-name slot)))
-               (mapcar #'c2mop:slot-definition-name (c2mop:class-slots class))))))
+               (host-class-slot-names *host* class)))))
 
 (defun %no-attribute (object name)
   (%python-raise :attribute-error
@@ -157,7 +157,10 @@ counterpart: a list or hash table stays shared, not copied."
         (%exported-getattr object export string self name)
         (let ((slot (%object-slot object string)))
           (cond ((null slot) (%py-object-generic-get-attr self name))
-                ((slot-boundp object slot) (lisp-to-python (slot-value object slot)))
+                ;; Structure slots are always bound (and ABCL's SLOT-BOUNDP
+                ;; fails on structures).
+                ((or (typep object 'structure-object) (slot-boundp object slot))
+                 (lisp-to-python (slot-value object slot)))
                 (t (%python-raise :attribute-error (format nil "slot ~A is unbound" string))))))))
 
 (define-python-callback %proxy-setattro :int ((self :pointer) (name :pointer) (value :pointer))
