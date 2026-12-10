@@ -75,6 +75,7 @@
                (:file "convert-test")
                (:file "call-test")
                (:file "callback-test")
+               (:file "unwind-test")
                (:file "proxy-test")
                (:file "protocol-test")
                (:file "iteration-test")

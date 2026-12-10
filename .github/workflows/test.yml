@@ -35,3 +35,45 @@ jobs:
         PYTHON_BACKEND_CFFI_PYTHON=${{ matrix.python }}
         PYTHON_BACKEND_CFFI_NUMPY=1
         UV_PYTHON_PREFERENCE=only-managed
+
+  # Free-threaded Windows (python314t.dll), #3.
+  windows-free-threaded:
+    uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
+    with:
+      uv: "true"
+      client-tree: install
+      os-json: '["windows-latest"]'
+      env: |
+        PYTHON_BACKEND_CFFI_PYTHON=3.14t
+        PYTHON_BACKEND_CFFI_NUMPY=1
+        UV_PYTHON_PREFERENCE=only-managed
+
+  # src/unwind.lisp reads SBCL internals (#8): the newest sbcl-bin release too,
+  # next to the pinned one. ci-base carries the pinned SBCL, so this leg
+  # installs on the VM.
+  newest-sbcl-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="$(gh api repos/roswell/sbcl_bin/releases/latest --jq .tag_name)"
+          echo "newest sbcl-bin: $v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  newest-sbcl:
+    needs: newest-sbcl-version
+    uses: egao1980/cl-repository/.github/workflows/test-system.yml@main
+    with:
+      uv: "true"
+      client-tree: install
+      os-json: '["ubuntu-latest"]'
+      ci-image: ""
+      sbcl-version: ${{ needs.newest-sbcl-version.outputs.version }}
+      env: |
+        PYTHON_BACKEND_CFFI_PYTHON=3.14
+        PYTHON_BACKEND_CFFI_NUMPY=1
+        UV_PYTHON_PREFERENCE=only-managed
