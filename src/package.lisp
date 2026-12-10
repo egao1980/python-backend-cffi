@@ -77,6 +77,9 @@
    #:py-buffer-strides
    #:py-buffer-format
    #:py-memoryview
+   #:with-python-view
+   #:call-with-python-view
+   #:python-view-pins
    #:copy-buffer
    #:use-octets
    ;; Python calls Lisp
@@ -126,6 +129,9 @@
    #:python-buffer-format-unsupported-itemsize
    #:python-buffer-movable
    #:python-buffer-movable-buffer
+   #:python-view-escaped
+   #:python-view-escaped-buffer
+   #:python-view-escaped-views
    #:python-buffer-shape-mismatch
    #:python-error
    #:python-error-type-name

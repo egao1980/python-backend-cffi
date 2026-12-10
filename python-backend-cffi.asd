@@ -88,6 +88,7 @@
                (:file "clos-type-test")
                (:file "readme-test")
                (:file "threads-test")
+               (:file "view-test")
                (:module "async"
                 :serial t
                 :components ((:file "package")

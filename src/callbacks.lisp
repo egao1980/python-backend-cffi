@@ -281,7 +281,7 @@ counterpart: a list or hash table stays shared, not copied."
 ;;; Buffer export (buffers.lisp fills the view)
 (define-python-callback %buffer-getbuffer :int ((self :pointer) (view :pointer) (flags :int))
   (setf (cffi:foreign-slot-value view '(:struct py-buffer) 'obj) (cffi:null-pointer))
-  (%fill-buffer-view (%proxy-object self) self view flags)
+  (%fill-buffer-view-counted (%proxy-object self) self view flags)
   0)
 
 (define-python-callback %buffer-releasebuffer :void ((self :pointer) (view :pointer))

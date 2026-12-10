@@ -645,3 +645,26 @@ cl-repository#398.
   called with the raw coroutine and the spec) and `:coroutine-doc`; `%module-spec` builds
   the spec for both macros; submodules inherit extension keys.
 - Tests in `tests/async/module-test.lisp` and `tests/async/readme-test.lisp`.
+
+## BUFFERS: pinned `:lisp` views, #11 (2026-12-10)
+
+- `with-python-view (mv buffer &key shape)` / `call-with-python-view`: a memoryview for the
+  body only, any buffer kind. `:lisp` vectors are pinned with `sb-sys:with-pinned-objects`
+  for the body.
+- Exit: `mv.release()` (a `BufferError` from exports made off `mv` is ignored), then the
+  exporter is revoked under its lock: new exports raise `BufferError`.
+- Exports still alive at exit (numpy array, `mv[1:]`) can't be revoked: numpy keeps the raw
+  pointer. A "python view pin" thread enters `with-pinned-objects` on the vector and waits
+  until the exporter's view count is 0 (notified from `bf_releasebuffer`). Warning
+  `python-view-escaped`; `python-view-pins` counts such threads.
+- Why that is safe: SBCL's GC pins objects in every thread's pinned extent (conservative
+  stack on x86-64, `*pinned-objects*` per thread on arm64), so the vector never moves while
+  any Python export exists. Checked: an unpinned 6-double vector moves on `(gc :full t)`;
+  pinned, its address and numpy's pointer stay put.
+- View count and revocation share a lock per export (free-threaded builds export from
+  several threads).
+- `py-memoryview` still refuses `:lisp` (`python-buffer-movable`, message names
+  `with-python-view`).
+- Tests: `tests/view-test.lisp` (both ways, full GC in the scope, escaped memoryview →
+  `ValueError`, revoked exporter → `BufferError`, escaped slice / numpy array kept pinned
+  through a full GC then released), `readme-pinned-view`.

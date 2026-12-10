@@ -11,6 +11,12 @@
 ;;; holding a slice of the stack buffer (one owner reference), and returns
 ;;; memoryview(exporter). Every memoryview or consumer keeps the exporter
 ;;; alive; its tp_dealloc releases the slice. :LISP buffers can move: refused.
+;;;
+;;; WITH-PYTHON-VIEW: a scoped memoryview, also of :LISP buffers. The vector is
+;;; pinned (SB-SYS:WITH-PINNED-OBJECTS) for the body. At exit the memoryview is
+;;; released and the exporter revoked (new exports raise BufferError). Exports
+;;; still alive then (a numpy array) can't be revoked: a pin thread keeps the
+;;; vector pinned until Python drops the last one (warning PYTHON-VIEW-ESCAPED).
 
 ;;; Element types ↔ struct format characters
 
@@ -199,7 +205,12 @@ foreign format / shape / strides arrays handed to consumers."
   (shape (cffi:null-pointer) :read-only t)
   (strides (cffi:null-pointer) :read-only t)
   (ndim 1 :read-only t)
-  (views 0))
+  (views 0)
+  ;; Views and revocation; free-threaded builds export from several threads.
+  (lock (bt2:make-lock :name "lisp.Buffer views") :read-only t)
+  (revoked nil)
+  ;; Set while a pin thread holds the vector: notified when VIEWS reaches 0.
+  (idle nil))
 
 (defun %ssize-array (list)
   (let ((array (cffi:foreign-alloc :ssize :count (max 1 (length list)))))
@@ -230,6 +241,8 @@ foreign format / shape / strides arrays handed to consumers."
          (ndim (buffer-export-ndim export)))
     (when (stack-buffer:buffer-released-p buffer)
       (%python-raise :buffer-error "the Lisp buffer was released"))
+    (when (buffer-export-revoked export)
+      (%python-raise :buffer-error "the Lisp buffer's with-python-view scope has ended"))
     (when (and read-only (logtest flags +pybuf-writable+))
       (%python-raise :buffer-error "the Lisp buffer is read-only"))
     (when (and (> ndim 1) (logtest flags #x0040) (not (logtest flags #x0080)))
@@ -250,17 +263,25 @@ foreign format / shape / strides arrays handed to consumers."
               suboffsets (cffi:null-pointer)
               internal (cffi:null-pointer)))
       (%py-incref self)
-      (setf obj self))
+      (setf obj self))))
+
+(defun %fill-buffer-view-counted (export self view flags)
+  "%FILL-BUFFER-VIEW and one more view, unless revoked meanwhile. Under the GIL."
+  (bt2:with-lock-held ((buffer-export-lock export))
+    (%fill-buffer-view export self view flags)
     (incf (buffer-export-views export))))
 
 (defun %note-buffer-view-released (export)
-  (decf (buffer-export-views export)))
+  (bt2:with-lock-held ((buffer-export-lock export))
+    (when (and (zerop (decf (buffer-export-views export))) (buffer-export-idle export))
+      (bt2:condition-notify (buffer-export-idle export)))))
 
 (defun py-memoryview (buffer &key shape)
   "A Python memoryview (a PYTHON-OBJECT) over BUFFER's memory, no copy: format
 and itemsize from the element type, SHAPE (a list, default PY-BUFFER-SHAPE or
 the length) in C order. BUFFER must be :STATIC or :FOREIGN; :LISP signals
-PYTHON-BUFFER-MOVABLE (restart COPY-BUFFER). The memory stays alive while
+PYTHON-BUFFER-MOVABLE (restart COPY-BUFFER; WITH-PYTHON-VIEW shares
+them for a scope). The memory stays alive while
 Python holds the memoryview or anything made from it (numpy arrays …), even
 after BUFFER is released on the Lisp side. A read-only BUFFER gives a
 read-only memoryview."
@@ -276,7 +297,108 @@ read-only memoryview."
       (unless (and (every (lambda (d) (typep d '(integer 0))) shape) (= n (reduce #'* shape)))
         (when owned (stack-buffer:release source))
         (error 'python-buffer-shape-mismatch :shape shape :length n))
-      (let ((export (%make-export (if owned source (stack-buffer:buffer-slice source 0)) shape)))
-        (with-python
-          (%with-ref (exporter (%new-proxy export *buffer-proxy-type*))
-            (wrap-pointer (%check-new (%py-memoryview-from-object exporter)))))))))
+      (values (%export-memoryview (if owned source (stack-buffer:buffer-slice source 0)) shape)))))
+
+(defun %export-memoryview (header shape)
+  "memoryview(lisp.Buffer) over HEADER (owned by the export from here). → the
+memoryview, the BUFFER-EXPORT."
+  (let ((export (%make-export header shape)))
+    (values (with-python
+              (%with-ref (exporter (%new-proxy export *buffer-proxy-type*))
+                (wrap-pointer (%check-new (%py-memoryview-from-object exporter)))))
+            export)))
+
+;;; Scoped views: WITH-PYTHON-VIEW
+
+(defvar *view-pins* 0 "Vectors kept pinned by pin threads past their scope.")
+(defvar *view-pins-lock* (bt2:make-lock :name "python view pins"))
+
+(defun python-view-pins ()
+  "How many :LISP vectors pin threads keep pinned, after their WITH-PYTHON-VIEW
+scope ended while Python still held exports."
+  (bt2:with-lock-held (*view-pins-lock*) *view-pins*))
+
+(defun %hold-pin (export vector)
+  "Start a thread that keeps VECTOR pinned until EXPORT has no views. Returns
+once the thread holds the pin. Call while VECTOR is still pinned here."
+  (let* ((lock (buffer-export-lock export))
+         (idle (bt2:make-condition-variable :name "lisp.Buffer idle"))
+         (ready-lock (bt2:make-lock :name "pin thread start"))
+         (ready-cv (bt2:make-condition-variable :name "pin thread started"))
+         (ready nil))
+    (bt2:with-lock-held (lock)
+      (setf (buffer-export-idle export) idle))
+    (bt2:with-lock-held (*view-pins-lock*) (incf *view-pins*))
+    (bt2:make-thread
+     (lambda ()
+       (unwind-protect
+            ;; A pinned extent on this thread's stack: the GC pins it for all.
+            (sb-sys:with-pinned-objects (vector)
+              (bt2:with-lock-held (ready-lock)
+                (setf ready t)
+                (bt2:condition-notify ready-cv))
+              (bt2:with-lock-held (lock)
+                (loop until (zerop (buffer-export-views export))
+                      do (bt2:condition-wait idle lock))
+                (setf (buffer-export-idle export) nil)))
+         (bt2:with-lock-held (*view-pins-lock*) (decf *view-pins*))))
+     :name "python view pin")
+    (bt2:with-lock-held (ready-lock)
+      (loop until ready do (bt2:condition-wait ready-cv ready-lock)))))
+
+(defun %release-memoryview (memoryview)
+  "memoryview.release(); a BufferError (exports made from it) is ignored."
+  (when (and (python-running-p) (slot-value memoryview 'pointer))
+    (handler-case (py-method memoryview "release")
+      (python-error (e)
+        (unless (equal (python-error-type-name e) "BufferError")
+          (error e))))))
+
+(defun %end-view (memoryview export buffer vector)
+  "Close a WITH-PYTHON-VIEW scope. VECTOR (a pinned :LISP vector, or NIL)."
+  (unwind-protect
+       (unwind-protect (%release-memoryview memoryview)
+         (py-release memoryview))
+    (let ((views (bt2:with-lock-held ((buffer-export-lock export))
+                   (setf (buffer-export-revoked export) t)
+                   (buffer-export-views export))))
+      (when (and vector (plusp views) (python-running-p))
+        (%hold-pin export vector)
+        (warn 'python-view-escaped :buffer buffer :views views)))))
+
+(defun %call-with-view (function buffer header vector shape)
+  (let ((n (stack-buffer:buffer-length header)))
+    (unless (and (every (lambda (d) (typep d '(integer 0))) shape) (= n (reduce #'* shape)))
+      (stack-buffer:release header)
+      (error 'python-buffer-shape-mismatch :shape shape :length n)))
+  (multiple-value-bind (memoryview export) (%export-memoryview header shape)
+    (unwind-protect (funcall function memoryview)
+      (%end-view memoryview export buffer vector))))
+
+(defun call-with-python-view (function buffer &key shape)
+  "Call FUNCTION with a memoryview over BUFFER (any kind, :LISP included) and
+return its values; see WITH-PYTHON-VIEW."
+  (let ((shape (or shape (py-buffer-shape buffer))))
+    (if (eq (stack-buffer:buffer-kind buffer) :lisp)
+        (let ((vector (stack-buffer:buffer-vector buffer))
+              (offset (* (stack-buffer:buffer-offset buffer)
+                         (stack-buffer:element-size (stack-buffer:buffer-element-type buffer)))))
+          (sb-sys:with-pinned-objects (vector)
+            (%call-with-view function buffer
+                             (stack-buffer:wrap-foreign
+                              (cffi:inc-pointer (sb-sys:vector-sap vector) offset)
+                              (stack-buffer:buffer-length buffer)
+                              :element-type (stack-buffer:buffer-element-type buffer)
+                              :read-only (stack-buffer:buffer-read-only-p buffer)
+                              :description "pinned Lisp vector")
+                             vector shape)))
+        (%call-with-view function buffer (stack-buffer:buffer-slice buffer 0) nil shape))))
+
+(defmacro with-python-view ((var buffer &key shape) &body body)
+  "Run BODY with VAR a memoryview (PYTHON-OBJECT) over BUFFER's memory, no copy.
+BUFFER may be :LISP: its vector stays pinned for BODY, so a GC can't move it.
+At exit the memoryview is released (Python then raises ValueError on it) and
+new exports from it raise BufferError. Exports still alive at exit (a numpy
+array made in BODY) keep a :LISP vector pinned until Python drops them, with a
+PYTHON-VIEW-ESCAPED warning: the memory never moves under Python."
+  `(call-with-python-view (lambda (,var) ,@body) ,buffer :shape ,shape))
