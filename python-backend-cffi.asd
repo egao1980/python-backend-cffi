@@ -1,5 +1,5 @@
 (defsystem "python-backend-cffi"
-  :version "0.6.0"
+  :version "0.6.1"
   :description "Embedded CPython for Common Lisp through CFFI, in the venv asdf-python made: 3.13, 3.14, 3.15 and free-threaded builds; SBCL, CCL, ECL and ABCL hosts; no C compiler beyond the one ECL has"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -24,7 +24,7 @@
                         "python-backend-cffi/async"))))
 
 (defsystem "python-backend-cffi/core"
-  :version "0.6.0"
+  :version "0.6.1"
   :description "python-backend-cffi without a host: portable code and the host protocol (src/host.lisp)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -35,7 +35,7 @@
                "trivial-garbage"
                "float-features"
                "closer-mop"
-               (:version "atomic-protocol" "0.1.1"))
+               (:version "atomic-protocol" "0.1.2"))
   ;; ECL: CFFI's foreign calls compile to inline C calls (:dlopen), ~80x
   ;; faster than its libffi calls (:dffi, ECL's default). Other Lisps: no-op.
   :around-compile (lambda (compile)
@@ -73,7 +73,7 @@
                (:file "component")))
 
 (defsystem "python-backend-cffi/sbcl"
-  :version "0.6.0"
+  :version "0.6.1"
   :description "The SBCL host of python-backend-cffi (x86-64, arm64)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -82,7 +82,7 @@
   :components ((:file "sbcl")))
 
 (defsystem "python-backend-cffi/ccl"
-  :version "0.6.0"
+  :version "0.6.1"
   :description "The CCL host of python-backend-cffi (Clozure CL 1.14, x86-64, arm64)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -91,7 +91,7 @@
   :components ((:file "ccl")))
 
 (defsystem "python-backend-cffi/ecl"
-  :version "0.6.0"
+  :version "0.6.1"
   :description "The ECL host of python-backend-cffi (ECL 26.5, x86-64, arm64): a C shim ECL builds while it compiles"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -100,7 +100,7 @@
   :components ((:file "ecl")))
 
 (defsystem "python-backend-cffi/abcl"
-  :version "0.6.0"
+  :version "0.6.1"
   :description "The ABCL host of python-backend-cffi (ABCL 1.9, JDK 21+, CFFI over JNA 5): no Java source, no build step"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -143,7 +143,7 @@
   :depends-on ("python-backend-cffi" "python-backend-cffi/async"
                "buffer-protocol" "closer-mop" "cffi" "rove" "bordeaux-threads" "trivial-garbage" "float-features"
                "event-protocol" "event-protocol/promises" "cl-stack-executors"
-               "event-backend-libuv" "blackbird")
+               (:version "event-backend-libuv" "0.2.9") "blackbird")
   :pathname "tests"
   :serial t
   :components ((:file "package")

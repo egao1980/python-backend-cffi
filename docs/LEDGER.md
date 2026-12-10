@@ -1289,5 +1289,34 @@ Bugs met (worked around; notes and repros in the report and #49):
   threads attach through JNA like any Python thread.
 - Stack overflows in Lisp code on the loop thread come back as `storage-condition`; the
   boundary repairs ABCL's frame stack only for callbacks.
-- `gather-on-a-libuv-loop` timed out once in CCL and ECL legs at the same time (#48): watch it
-  on ABCL too.
+- `gather-on-a-libuv-loop` timed out once in CCL and ECL legs at the same time (#48): a lost
+  wake in event-backend-libuv off SBCL, fixed in 0.2.9 (see 0.6.1 below).
+
+## 0.6.1: two flaky CI failures root-caused (#51, #48) (2026-12-10)
+
+#51, garbage release-queue item on ECL macOS arm64 (SIGABRT in `%drain-releases`):
+
+- ECL 26.5.5 `mp:compare-and-swap` is `AO_fetch_compare_and_swap`: relaxed, a plain
+  `cas` on arm64 (disassembled, Homebrew and Roswell libecl). A push publishes the cons
+  before its car / cdr are visible to the draining core: stale car (garbage item), stale
+  cdr (lost or doubled items).
+- Pure-ECL repro (8 threads push fresh lists, one drains): 9 of 10 runs bad; with
+  `__atomic_thread_fence` around the CAS 0 of 10.
+- Fixed in atomic-protocol 0.1.2: full fence each side of every ECL CAS, acquire fence after
+  reads. Its new test `pushed-items-arrive-whole` fails 4/4 on ECL arm64 without the fix.
+  Pin raised to 0.1.2. x86-64 hides it (TSO): Linux ECL legs never saw it.
+
+#48, `gather-on-a-libuv-loop` await timeout (`ccl-macos`, `ecl-linux 3.14t`, and
+`ecl-linux 3.14` in main push run 48582451971: same test, same timeout):
+
+- event-backend-libuv's wake queue was atomic on SBCL only; elsewhere `push` / `shiftf`.
+  A `wake-call` from the asyncio thread landing between the loop thread's read and clear
+  is dropped, so one of the 100 py-promises never delivers to Blackbird and `all` hangs.
+  SBCL legs never failed; CCL and ECL did.
+- Its own `many-threads-wake-call-one-running-loop` hangs on CCL arm64 without the fix
+  (first try); event-backend-libev had the same code: 12678 of 20000 wakes ran on CCL.
+- Fixed with atomic-protocol stacks: event-backend-libuv 0.2.9, event-backend-libev 0.2.5.
+  The tests system pins event-backend-libuv 0.2.9.
+
+Side find: Homebrew ECL and Roswell `ecl/26.5.5` share cl-repo's fasl dir and load each
+other's fasls (two libecl, SIGABRT in `GC_init`): cl-repository#408.
