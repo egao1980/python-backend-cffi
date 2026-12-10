@@ -46,7 +46,10 @@
     (let ((bytes (make-array 4 :element-type '(unsigned-byte 8) :initial-contents '(0 1 254 255))))
       (ok (equalp (round-trip bytes) bytes))
       (ok (equal (python-type bytes) "bytes"))
-      (ok (equal (type-of (round-trip bytes)) '(simple-array (unsigned-byte 8) (4)))))
+      (let ((back (round-trip bytes)))
+        (ok (and (typep back '(simple-array * (4)))
+                 (equal (array-element-type back) (upgraded-array-element-type '(unsigned-byte 8))))
+            (format nil "an octet vector back (~S)" (type-of back)))))
     (ok (equalp (py:py-eval "b''") (make-array 0 :element-type '(unsigned-byte 8))))))
 
 (deftest containers

@@ -1,20 +1,24 @@
 (defsystem "python-backend-cffi"
   :version "0.4.1"
-  :description "Embedded CPython for Common Lisp through CFFI, in the venv asdf-python made: 3.13, 3.14, 3.15 and free-threaded builds, no C compiler"
+  :description "Embedded CPython for Common Lisp through CFFI, in the venv asdf-python made: 3.13, 3.14, 3.15 and free-threaded builds; SBCL, CCL and ECL hosts; no C compiler beyond the one ECL has"
   :author "Nikolai Matiushev"
   :license "MIT"
   ;; The core plus the host for the running Lisp (src/host.lisp). A Lisp with
   ;; no host stops in python-backend-cffi/no-host, before the core loads.
   :depends-on ((:feature (:not (:or (:and :sbcl (:or :x86-64 :arm64))
-                                     (:and :ccl (:or :x86-64 :arm64))))
+                                     (:and :ccl (:or :x86-64 :arm64))
+                                     (:and :ecl (:or :x86-64 :x86_64 :arm64 :aarch64))))
                 "python-backend-cffi/no-host")
                "python-backend-cffi/core"
                (:feature (:and :sbcl (:or :x86-64 :arm64)) "python-backend-cffi/sbcl")
-               (:feature (:and :ccl (:or :x86-64 :arm64)) "python-backend-cffi/ccl"))
+               (:feature (:and :ccl (:or :x86-64 :arm64)) "python-backend-cffi/ccl")
+               ;; ECL names arm64 :aarch64 and x86-64 :x86_64 until trivial-features loads.
+               (:feature (:and :ecl (:or :x86-64 :x86_64 :arm64 :aarch64)) "python-backend-cffi/ecl"))
   :in-order-to ((test-op (test-op "python-backend-cffi/tests")))
   :properties
   (:cl-repo (:provides ("python-backend-cffi" "python-backend-cffi/core" "python-backend-cffi/sbcl"
-                        "python-backend-cffi/ccl" "python-backend-cffi/no-host" "python-backend-cffi/async"))))
+                        "python-backend-cffi/ccl" "python-backend-cffi/ecl" "python-backend-cffi/no-host"
+                        "python-backend-cffi/async"))))
 
 (defsystem "python-backend-cffi/core"
   :version "0.4.1"
@@ -29,6 +33,14 @@
                "float-features"
                "closer-mop"
                (:version "atomic-protocol" "0.1.0"))
+  ;; ECL: CFFI's foreign calls compile to inline C calls (:dlopen), ~80x
+  ;; faster than its libffi calls (:dffi, ECL's default). Other Lisps: no-op.
+  :around-compile (lambda (compile)
+                    (let ((method (and (find-package "CFFI-SYS")
+                                       (find-symbol "*CFFI-ECL-METHOD*" "CFFI-SYS"))))
+                      (if method
+                          (progv (list method) (list :dlopen) (funcall compile))
+                          (funcall compile))))
   :pathname "src"
   :serial t
   :components ((:file "package")
@@ -74,6 +86,15 @@
   :depends-on ("python-backend-cffi/core")
   :pathname "src/hosts"
   :components ((:file "ccl")))
+
+(defsystem "python-backend-cffi/ecl"
+  :version "0.4.1"
+  :description "The ECL host of python-backend-cffi (ECL 26.5, x86-64, arm64): a C shim ECL builds while it compiles"
+  :author "Nikolai Matiushev"
+  :license "MIT"
+  :depends-on ("python-backend-cffi/core")
+  :pathname "src/hosts"
+  :components ((:file "ecl")))
 
 (defsystem "python-backend-cffi/no-host"
   :description "Stops loading python-backend-cffi on a Lisp it has no host for"
@@ -122,6 +143,7 @@
                (:file "host-test")
                (:file "unwind-test")
                (:file "ccl-exits-test")
+               (:file "ecl-exits-test")
                (:file "proxy-test")
                (:file "protocol-test")
                (:file "iteration-test")

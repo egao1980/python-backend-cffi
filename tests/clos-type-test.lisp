@@ -72,7 +72,7 @@
           "unexported subclass: nearest exported type")
       (ok (eql (py:py-attr q "z_pos") 5) "its own slots still show")
       (ok (let ((repr (py:py-repr p)))
-            (and (eql 0 (search "#<" repr)) (search "PCT-POINT 3 4>" repr)))
+            (and (eql 0 (search "#<" repr)) (search "PCT-POINT 3 4>" repr :test #'char-equal)))
           "repr from print-object")
       (ok (eq (py:py-call (py:py-eval "lambda a: a" :raw t) p) p) "back as the eq object")
       (ok (py:py-call (py:py-eval "lambda a, b: a == b and hash(a) == hash(b)" :raw t) p p)

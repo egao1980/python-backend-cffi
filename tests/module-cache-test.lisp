@@ -164,7 +164,21 @@ not pick the other version), the directories as a fallback, the same fasls."
                         "--image-name" (uiop:native-namestring ccl::*heap-image-name*)
                         "--no-init" "--batch" "--quiet")
                   evals (list "--eval" "(ccl:quit 0)"))
-    #-(or sbcl ccl) (progn evals nil)))
+    #+ecl (append (list (ecl-program-path) "--norc")
+                  evals (list "--eval" "(ext:quit 0)"))
+    #-(or sbcl ccl ecl) (progn evals nil)))
+
+#+ecl
+(defun ecl-program-path ()
+  "This ECL's executable: argv[0], looked up on PATH when it has no directory."
+  (let ((argv0 (first (ext:command-args))))
+    (if (find #\/ argv0)
+        argv0
+        (or (loop for dir in (uiop:split-string (or (uiop:getenv "PATH") "") :separator ":")
+                  for file = (and (plusp (length dir))
+                                  (probe-file (merge-pathnames argv0 (uiop:ensure-directory-pathname dir))))
+                  when file return (uiop:native-namestring file))
+            argv0))))
 
 (defun run-child-lisp (forms)
   "Output and exit code of a new process of this Lisp evaluating FORMS

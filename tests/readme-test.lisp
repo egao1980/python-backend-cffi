@@ -117,7 +117,7 @@
 (deftest readme-modules
   (with-python-test
     (ok (eql (py-math:sqrt 16) 4d0))
-    (ok (eql (py-math:pi) pi))
+    (ok (eql (py-math:pi) (coerce pi (quote double-float))) "pi as a double (ECL's PI is a long-float)")
     (ok (equal (py-json:dumps (vector 1 2) :sort-keys t) "[1, 2]"))))
 
 (deftest readme-classes
