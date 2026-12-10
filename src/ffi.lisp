@@ -56,6 +56,7 @@
 (defpyfun "PyEval_RestoreThread" %py-eval-restore-thread :void (tstate :pointer))
 (defpyfun "PyGILState_Ensure" %py-gilstate-ensure :int)
 (defpyfun "PyGILState_Release" %py-gilstate-release :void (state :int))
+(defpyfun "PyGILState_GetThisThreadState" %py-gilstate-get-this-thread-state :pointer)
 
 ;;; References, constants (Py_GetConstantBorrowed: 3.13+)
 (defpyfun "Py_IncRef" %py-incref :void (o :pointer))
@@ -137,3 +138,55 @@
 (defconstant +py-file-input+ 257)
 (defconstant +py-eval-input+ 258)
 (defconstant +native-bytes-little-endian+ 1)
+
+;;; P2: callbacks, proxy types, exceptions
+(defpyfun "PyCFunction_NewEx" %py-cfunction-new-ex :pointer (def :pointer) (self :pointer) (module :pointer))
+(defpyfun "PyCFunction_GetSelf" %py-cfunction-get-self :pointer (function :pointer))
+(defpydata "PyCFunction_Type" %py-cfunction-type)
+(defpyfun "PyType_FromSpecWithBases" %py-type-from-spec-with-bases :pointer (spec :pointer) (bases :pointer))
+(defpyfun "PyType_GenericAlloc" %py-type-generic-alloc :pointer (type :pointer) (n :ssize))
+(defpyfun "PyType_GetSlot" %py-type-get-slot :pointer (type :pointer) (slot :int))
+(defpyfun "PyObject_GetTypeData" %py-object-get-type-data :pointer (o :pointer) (type :pointer))
+(defpyfun "PyObject_GenericGetAttr" %py-object-generic-get-attr :pointer (o :pointer) (name :pointer))
+(defpyfun "PyObject_GetIter" %py-object-get-iter :pointer (o :pointer))
+(defpyfun "PyErr_SetString" %py-err-set-string :void (type :pointer) (message :string))
+(defpyfun "PyErr_SetObject" %py-err-set-object :void (type :pointer) (value :pointer))
+(defpyfun "PyErr_SetRaisedException" %py-err-set-raised-exception :void (exception :pointer))
+(defpyfun "PyErr_GivenExceptionMatches" %py-err-given-exception-matches :int (given :pointer) (exc :pointer))
+(defpydata "PyExc_TypeError" %py-exc-type-error-cell)
+(defpydata "PyExc_KeyError" %py-exc-key-error-cell)
+(defpydata "PyExc_IndexError" %py-exc-index-error-cell)
+(defpydata "PyExc_SystemError" %py-exc-system-error-cell)
+
+(defconstant +py-constant-not-implemented+ 4)
+
+;;; typeslots.h (stable ABI numbers)
+(defconstant +py-mp-ass-subscript+ 3)
+(defconstant +py-mp-length+ 4)
+(defconstant +py-mp-subscript+ 5)
+(defconstant +py-nb-bool+ 9)
+(defconstant +py-tp-call+ 50)
+(defconstant +py-tp-dealloc+ 52)
+(defconstant +py-tp-doc+ 56)
+(defconstant +py-tp-getattro+ 58)
+(defconstant +py-tp-hash+ 59)
+(defconstant +py-tp-iter+ 62)
+(defconstant +py-tp-repr+ 66)
+(defconstant +py-tp-richcompare+ 67)
+(defconstant +py-tp-setattro+ 69)
+(defconstant +py-tp-str+ 70)
+(defconstant +py-tp-free+ 74)
+
+;;; object.h type flags, methodobject.h call flags
+(defconstant +py-tpflags-default+ (ash 1 18))      ; HAVE_VERSION_TAG
+(defconstant +py-tpflags-disallow-instantiation+ (ash 1 7))
+(defconstant +py-tpflags-immutabletype+ (ash 1 8))
+(defconstant +py-tpflags-basetype+ (ash 1 10))
+(defconstant +meth-varargs-keywords+ 3)
+
+(cffi:defcstruct py-type-spec
+  (name :pointer) (basicsize :int) (itemsize :int) (flags :uint) (slots :pointer))
+(cffi:defcstruct py-type-slot
+  (slot :int) (pfunc :pointer))
+(cffi:defcstruct py-method-def
+  (name :pointer) (meth :pointer) (flags :int) (doc :pointer))

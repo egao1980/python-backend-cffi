@@ -12,7 +12,18 @@
 (defclass init-config-runtime () ()
   (:documentation "Mixin: init through PEP 741 PyInitConfig (3.14 and later)."))
 
-(define-python-runtime python-3.14 (3 14) (init-config-runtime python-runtime)
+(defpyfun "PyThreadState_Get" %py-thread-state-get :pointer)
+(defpyfun "PyUnstable_ThreadState_SetStackProtection" %py-thread-state-set-stack-protection
+  :int (tstate :pointer) (start :pointer) (size :size))
+
+(defclass stack-limit-runtime () ()
+  (:documentation "Mixin: Python checks recursion against C stack addresses (3.14
+and later), so SBCL threads must report their real stack."))
+
+(defmethod set-thread-stack-limits ((runtime stack-limit-runtime) start size)
+  (%py-thread-state-set-stack-protection (%py-thread-state-get) (cffi:make-pointer start) size))
+
+(define-python-runtime python-3.14 (3 14) (stack-limit-runtime init-config-runtime python-runtime)
   "CPython 3.14 (GIL build).")
 
 (define-python-runtime python-3.14t (3 14 :free-threaded t) (free-threaded python-3.14)

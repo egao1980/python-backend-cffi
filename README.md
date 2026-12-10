@@ -2,9 +2,9 @@
 
 Embedded CPython for Common Lisp, through CFFI only: no C compiler, no
 `python3-config`, no shim. The interpreter comes from the venv
-[asdf-python](https://github.com/egao1980/asdf-python) made. Status: alpha,
-core runtime only (calls into Python). Callbacks, buffers, async and module
-wrappers come next.
+[asdf-python](https://github.com/egao1980/asdf-python) made. Status: alpha:
+calls into Python and Python calling Lisp (callbacks, proxies). Buffers, async
+and module wrappers come next. SBCL only (x86-64, arm64).
 
 ```lisp
 (defsystem "music-analysis"
@@ -55,6 +55,8 @@ needs `libpython3.x`. To pin one: `ASDF_PYTHON=3.14t` with uv, and
 | `(py-method object name &rest args)` | Call a method |
 | `(py-attr object name &key raw)`, `(setf py-attr)` | Attributes |
 | `(py-release object)`, `(py-drain-releases)` | Drop a reference now; flush collected ones |
+| `(py-function fn &key name doc)` | A Python callable calling `fn` |
+| `(py-proxy object)` | `object` as a `lisp.Object` proxy, even a list or hash table |
 
 A string as `object` / `callable` is a name to look up, not a str value.
 `:none`, `:true`, `:false` are values, so they can be positional.
@@ -73,11 +75,52 @@ A string as `object` / `callable` is a name to look up, not a str value.
 | `dict` | `equal` hash table |
 | `fractions.Fraction` | ← ratio (one way) |
 | anything else, subclasses included | `python-object` |
+| callable (`builtin_function_or_method`) | ← function; back as the same function |
+| `lisp.Object` proxy | ← any other Lisp object (CLOS instance, structure, symbol …); back as the `eq` object |
 
 `:raw t` or `*convert*` `nil` returns the `python-object` instead. A
 `python-object` holds one strong reference. When the GC collects it, the
 decref is queued and done by the next call into Python, on whatever thread
 holds the GIL, never from the GC's thread.
+
+## Python calls Lisp
+
+```lisp
+(py:py-exec "def apply(f, *a, **kw): return f(*a, **kw)")
+(py:py-call "apply" (lambda (x &key (scale 1)) (* x scale)) 3 :scale 2)   ; → 6
+(py:py-function #'string-upcase :name "upcase")   ; an explicit callable
+(py:py-proxy my-vector)                           ; share it, don't copy it
+```
+
+A Lisp function passed to Python becomes a callable: positional arguments,
+then keywords (`max_size=1` → `:max-size 1`), converted as above; the value
+goes back converted. It works from any Python thread (`threading`,
+`ThreadPoolExecutor`), on GIL and free-threaded builds; the GIL is released
+while the Lisp body runs. Lisp float traps apply inside the callback.
+
+Other Lisp objects go as `lisp.Object` proxies: attributes are slots
+(`p.first_name` ↔ `first-name`), `len` / `[]` / iteration for sequences and
+hash tables (iteration is a snapshot; keys for hash tables), `repr` is
+`prin1`, `==` and `hash` by identity, calling a `lisp.Function` funcalls. The
+object stays alive while Python holds a proxy.
+
+Errors and exits:
+
+| In the callback | In Python | Back in the Lisp caller |
+| --- | --- | --- |
+| a serious condition | `lisp.LispError` (`str` = report, `.condition`) | the same condition (`eq`) signalled again |
+| `throw`, `return-from`, `go`, an outer restart or `handler-case` | `lisp.LispUnwind` (a `BaseException`; `finally` runs) | the exit completes, values and all; `unwind-protect` cleanups run |
+| a Python error from a nested call | that exception | `python-error` |
+
+Python can catch `lisp.LispError` like any exception. Catching
+`LispUnwind` drops the exit. Exits are stopped at the callback boundary and
+restarted on the Lisp side (SBCL internals; see `src/unwind.lisp`), so no Lisp
+unwind ever crosses C frames.
+
+The module `lisp` is importable inside the interpreter:
+`lisp.eval("(+ 1 2)")`, `lisp.function("cl:list")`,
+`lisp.symbol_value("*print-base*")` (names read in `CL-USER`),
+`lisp.LispError`, `lisp.LispUnwind`, `lisp.Object`, `lisp.Function`.
 
 ## Threads
 
@@ -95,7 +138,8 @@ free-threaded builds calls run in parallel.
 | `python-finalized` | `start-python` after `stop-python` | `continue` (initialise again anyway) |
 | `python-not-running` | a call with no interpreter | |
 | `python-not-found`, `no-shared-libpython`, `unsupported-python-version`, `python-library-mismatch`, `python-init-failed` | start | |
-| `lisp-value-not-convertible`, `python-object-released`, `odd-keyword-arguments` | arguments | |
+| `python-object-released`, `odd-keyword-arguments` | arguments | |
+| `lisp-exit-lost` | a `lisp.LispUnwind` raised again after its target is gone | |
 
 All are `python-backend-error`. One interpreter per image. CPython does not
 re-initialise reliably (extension modules keep state), so treat
