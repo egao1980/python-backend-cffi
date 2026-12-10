@@ -754,7 +754,7 @@ capability skip with a message naming it; `host-test` checks the core has no
 
 ## OCI
 
-`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.4.0` (provides
+`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.4.1` (provides
 `python-backend-cffi`, `python-backend-cffi/core`, `python-backend-cffi/sbcl`,
 `python-backend-cffi/ccl`, `python-backend-cffi/no-host` and
 `python-backend-cffi/async`).
