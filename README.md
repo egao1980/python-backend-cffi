@@ -12,11 +12,20 @@ promises. SBCL only (x86-64, arm64). Alpha: the API may still change.
   :depends-on ("python-backend-cffi" "python-backend-cffi/async" "buffer-protocol")
   :components ((:python-requirements "python" :packages ("numpy>=2"))
                (:cffi-python "python-cffi")              ; starts Python in that venv
-               (:file "analysis")))
+               (:file "analysis" :depends-on ("python-cffi"))))
 ```
 
 `(asdf:load-system "music-analysis")` installs numpy into the venv, then
-starts CPython in the image. `analysis.lisp`:
+starts CPython in the image.
+
+- A file that calls Python at load names `"python-cffi"` in `:depends-on`
+  (or the system is `:serial t`). `:cffi-python` itself waits for
+  `:python-requirements`.
+- Venvs are shared between systems. If the shared one already runs another
+  Python, `:python-version` signals `python-version-mismatch`; give the
+  system its own with `:venv "music-analysis"`.
+
+`analysis.lisp`:
 
 ```lisp
 (defpackage #:music-analysis
@@ -83,8 +92,8 @@ To pick the version, give asdf-python `:python-version`:
 (:python-requirements "python" :packages ("numpy") :python-version "3.14t")
 ```
 
-or set `ASDF_PYTHON_VERSION=3.14t`. With uv,
-`UV_PYTHON_PREFERENCE=only-managed` keeps uv off system Pythons.
+or set `ASDF_PYTHON_VERSION=3.14t`. With a version given, uv uses a
+uv-managed Python and fetches it when missing.
 
 ## Calling Python
 
@@ -313,6 +322,20 @@ core system has no event-loop dependency.
 (pa:py-await (py:py-call "twice" (pa:py-async-function (lambda (x) (sleep 0.1) x)) 21))   ; → 42
 ```
 
+The stack's `gather` runs on an event loop, so it needs a backend
+(`event-backend-libuv`), and each `py-promise` is told the loop:
+
+```lisp
+(event-protocol/promises:run-promise
+ (lambda ()
+   (apply #'event-protocol/promises:gather
+          (loop for i below 100
+                collect (pa:py-promise (py:py-call "asyncio.sleep" 0.2d0 :result i)
+                                       :loop event-protocol:*event-loop*))))
+ :backend (make-instance 'event-backend-libuv:libuv-backend) :timeout 20)
+;; → (0 1 … 99), in about 0.2 s
+```
+
 | asyncio | Lisp |
 | --- | --- |
 | `await aw` (from sync code) | `(py-await aw &key timeout)`: blocks the calling thread |
@@ -539,7 +562,7 @@ Linux × 3.13, 3.14, 3.15, 3.14t, 3.15t.
 
 ## OCI
 
-`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.1.1` (provides
+`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.1.2` (provides
 `python-backend-cffi` and `python-backend-cffi/async`).
 
 ## License
