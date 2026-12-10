@@ -85,3 +85,100 @@ Open:
 - Windows: no gaps found (python314.dll loads, all tests pass). Free-threaded
   Windows (`python314t.dll`) is not in CI: #3.
 - Switch `python-build-info` to asdf-python 0.4.0 `venv-python-info` once A1 ships: #4.
+
+## P2: Python calls Lisp (2026-12-10)
+
+PR #5 (merged, 9fa2e4a). Done:
+
+- `(py-function fn &key name doc)`; any function passed as a value converts the same way.
+  `PyCFunction_NewEx` with a cached `PyMethodDef` (METH_VARARGS|METH_KEYWORDS) per
+  (name . doc); self = a `lisp.Function` proxy of the function; one callback,
+  `%lisp-function-call`. `max_size=1` → `:max-size 1`. GIL released while the body runs.
+- `(py-proxy object)`; `lisp-to-python` on `t` now makes a proxy (was
+  `lisp-value-not-convertible`, still exported, no longer signalled by default).
+  `lisp.Object` (`PyType_FromSpecWithBases`, PEP 697 type data holds the handle) and
+  subtype `lisp.Function` (adds `tp_call`). Slots: getattro/setattro → slots
+  (snake_case ↔ kebab-case, else generic attribute lookup), mp_length / mp_subscript /
+  mp_ass_subscript / tp_iter (snapshot) for sequences and hash tables, nb_bool,
+  repr → `prin1`, str → `princ`, hash = handle, ==/!= by `eq`. `tp_dealloc` releases.
+- Handle table (`src/handles.lisp`, locked): one handle per object while any proxy
+  holds it, counted. Proxies and callables convert back to the `eq` object.
+- Boundary `%call-from-python` (`src/gil.lisp`): Lisp float traps inside; serious
+  condition → `lisp.LispError(report, condition)`; failed C API call → its own
+  exception; `%python-raise` → TypeError / KeyError / IndexError / AttributeError.
+  `%fetch-python-error` maps LispError back to the original condition (signalled `eq`).
+- Non-local exits (`src/unwind.lisp`, SBCL internals): an unwind leaving the callback
+  is stopped by an inline inspect-unwinding cleanup, which reads the (block start count)
+  triple the UNWIND routine pushed (checked against the block), copies the values,
+  and throws to the boundary. Python sees `lisp.LispUnwind` (BaseException); the outer
+  `with-python` calls `resume-exit` → `sb-c:%unwind` to the same block with the same
+  values, after the GIL is released. Liveness checked (same thread, block on the
+  stack, its uwp on the chain), else `lisp-exit-lost`.
+- Module `lisp` in `sys.modules` at start: `eval`, `function`, `symbol_value`,
+  `LispError`, `LispUnwind`, `Object`, `Function`.
+- Tests: `tests/callback-test.lisp`, `tests/proxy-test.lisp` (235 assertions in all).
+
+Found and fixed on the way (P1 bug): on 3.14+ every deallocation on an SBCL-made thread
+was deferred forever (Python compares C stack addresses; SBCL runs C on its own stack,
+not the pthread one Python measures). Now a new thread state gets the real bounds
+(`PyUnstable_ThreadState_SetStackProtection`, generic `set-thread-stack-limits`,
+mixin `stack-limit-runtime` on 3.14/3.15): arm64 = the alien stack, x86-64 = the
+control stack, only when the native stack pointer is inside. Test
+`deallocation-on-lisp-threads`.
+
+Evidence, local (macOS arm64, SBCL 2.6.11, one process each, sequential):
+
+```
+3.13:  All 1 test passed, 235 assertions; Python 3.13.18 (PYTHON-3.13)
+3.14:  All 1 test passed, 235 assertions; Python 3.14.10 (PYTHON-3.14)
+3.15:  All 1 test passed, 235 assertions; Python 3.15.2 (PYTHON-3.15)
+3.14t: All 1 test passed, 235 assertions; Python 3.14.10 (PYTHON-3.14T)
+3.15t: All 1 test passed, 235 assertions; Python 3.15.2 (PYTHON-3.15T)
+```
+
+Stress, local: ThreadPoolExecutor 8 workers × 80000 Lisp calls, 3.14 (2.0 s) and 3.14t
+(1.7 s), all results right. SBCL foreign-thread callbacks stable: no dispatcher thread.
+
+CI, PR #5 head 1343d52, run 48456789769, all 8 legs green, 235 assertions each:
+
+```
+ubuntu   3.13 / 3.14 / 3.15 / 3.14t / 3.15t   (x86-64, SBCL 2.6.7)
+ubuntu   3.14 (three-OS leg)
+macOS    3.14 (self-hosted arm64, SBCL 2.6.11)
+windows  3.14 (python314.dll, SBCL 2.6.7)
+```
+
+First CI run 48456261675 failed on Linux 3.14+: the init thread's stack was not
+reported (deallocations on the main thread deferred); fixed in 1343d52.
+
+Deviations from the plan:
+
+- PyCFunction self is a `lisp.Function` proxy, not a capsule: one release path
+  (tp_dealloc) for callables and proxies, and `f.__self__` is callable.
+- Exits are resumed exactly, values included, through SBCL internals (no portable
+  way); SBCL only, x86-64 and arm64 (#8).
+- Errors caught at the boundary are serious conditions; warnings and plain signals
+  reach outer handlers live (an outer `handler-case` exit is resumed like any exit).
+- Proxy iteration is a snapshot (#6). Names in `lisp.*` read in CL-USER (#7).
+- `py-function`'s `PyMethodDef`s are cached per (name . doc) and never freed.
+
+Open: #6, #7, #8; from P1: #3, #4.
+
+## What P3 needs to know
+
+- Boundary: wrap every new C slot in `define-python-callback` (returns NULL / -1 on
+  failure); raise specific Python exceptions with `%python-raise`; release the GIL for
+  user code with `with-gil-released`. Plain `cffi:defcallback` only for tp_dealloc.
+- New proxy slots go in `%make-proxy-types` (`src/callbacks.lisp`); slot ids in
+  `src/ffi.lisp`. `lisp.Object` uses PEP 697 negative basicsize: read the handle with
+  `PyObject_GetTypeData(o, *proxy-type*)` (`%proxy-handle`), never a fixed offset.
+- Iteration (P3 item 2): replace the snapshot `%proxy-iter` with a lazy iterator (#6).
+- Context managers / `with-python-context`: an exit through Python is a
+  `lisp.LispUnwind` BaseException, so `__exit__` sees it as an exception; on the Lisp
+  side `with-python` resumes it after the GIL release.
+- Buffers: the handle table can keep a stack buffer alive while Python holds a
+  memoryview (one handle per object, counted).
+- Every thread a fresh thread state comes from must go through `%call-with-python`
+  (stack bounds for 3.14+). Python-made threads already have theirs.
+- Tests: helpers `define-callback-helpers` / `define-proxy-helpers`; keep
+  `threads-test` (`stop-python-is-final`) last in the .asd.
