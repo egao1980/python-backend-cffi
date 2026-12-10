@@ -83,6 +83,8 @@
 ;;; (nhash.vector.cache-key), strongly; a weak-key table then keeps that key
 ;;; alive (the last view in *BUFFER-INFO* held its exporter). Store and remove
 ;;; a key of our own: REMHASH of the cached key empties the cache.
+;;; Not fixable here: CCL's GC also marks the key in a weak table's first
+;;; pair strongly (lisp-kernel/gc-common.c, one word past the header; #41).
 
 (defmethod host-forget-weak-key ((host ccl-host) table)
   (setf (gethash '%forget-weak-key table) nil)
