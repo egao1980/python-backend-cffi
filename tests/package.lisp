@@ -117,3 +117,14 @@ they saw: without the nudge that object can outlive 100 full GCs (seen without
 Python too)."
   #+ccl (trivial-garbage:finalize (list :nudge) (lambda ()))
   (trivial-garbage:gc :full t))
+
+(defun ccl-weak-first-key (table)
+  "CCL: the key in the first pair of the weak-key hash table TABLE, else NIL.
+CCL 1.14's GC marks that key strongly (lisp-kernel/gc-common.c,
+traditional_mark_weak_htabv and ncircle_mark_weak_htabv mark one word past the
+vector header), so whatever key sits there is never collected while it stays."
+  #+ccl (let ((v (ccl::nhash.vector table)))
+          ;; uvref index = header words after the subtag word (15 - 1)
+          (let ((k (ccl::uvref v 14)))
+            (and (not (symbolp k)) k)))
+  #-ccl (progn table nil))
