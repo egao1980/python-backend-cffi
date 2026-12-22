@@ -40,3 +40,21 @@
                                (lambda (x) x))
                    3.5d0)
               "a numpy scalar handed to a Lisp callback converts")))))
+
+(deftest numpy-extended-scalars-retain-precision
+  (with-python-test
+    (if (not (numpy-available-p))
+        (skip "numpy not importable")
+        (progn
+          (py:py-exec "import numpy as np")
+          (dolist (expr '("np.longdouble('1.25')" "np.clongdouble(1+2j)"))
+            (let ((value (py:py-eval expr)))
+              (ok (typep value 'py:python-object))
+              (when (typep value 'py:python-object)
+                (unwind-protect
+                     (progn
+                       (ok (equal (py:py-call "repr" value)
+                                  (py:py-eval (format nil "repr(~A)" expr))))
+                       (ok (equal (py:py-call "str" value)
+                                  (py:py-eval (format nil "str(~A)" expr)))))
+                  (py:py-release value)))))))))

@@ -213,7 +213,7 @@ Cleared by STOP-PYTHON.")
                  (%py-decref args)))
           (%py-decref method)))))
 
-(defun python-to-lisp (pointer)
+(defun python-to-lisp (pointer &optional (unbox-numpy t))
   "The borrowed reference POINTER as a Lisp value (see the table above), or a
 new PYTHON-OBJECT. Under the GIL."
   (let ((type (%py-object-type pointer)))
@@ -238,9 +238,11 @@ new PYTHON-OBJECT. Under the GIL."
                 (let ((self (%py-cfunction-get-self pointer)))
                   (and (not (cffi:null-pointer-p self)) (%proxy-pointer-p self))))
            (%proxy-object (%py-cfunction-get-self pointer)))
-          ((%numpy-scalar-p type pointer)
+          ;; .item() can itself return a NumPy scalar (longdouble, clongdouble).
+          ;; Unbox once, then use the usual owned wrapper for non-builtins.
+          ((and unbox-numpy (%numpy-scalar-p type pointer))
            (let ((result (%numpy-item-ref pointer)))
-             (unwind-protect (python-to-lisp result)
+             (unwind-protect (python-to-lisp result nil)
                (%py-decref result))))
           (t (%py-incref pointer)
              (wrap-pointer pointer)))))

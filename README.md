@@ -144,7 +144,7 @@ Lifecycle:
 | `dict` | `equal` hash table |
 | `fractions.Fraction` | ← ratio (one way) |
 | anything else, subclasses included | `python-object` |
-| `numpy.generic` (`np.float64`, `np.int64`, `np.bool_`, `np.complex128`, …) | its `.item()`: `double-float`, integer, `t` / `nil`, complex; checked only when `numpy` is already in `sys.modules` (never imported by the backend); `:raw t` / `*convert*` `nil` keep the `python-object` |
+| `numpy.generic` (`np.float64`, `np.int64`, `np.bool_`, `np.complex128`, …) | its `.item()` converts once to a `double-float`, integer, `t` / `nil` or complex. A result that is still a NumPy scalar (`longdouble`, `clongdouble`) stays a `python-object` to preserve precision. Checked only when `numpy` is already in `sys.modules` (never imported by the backend); `:raw t` / `*convert*` `nil` keep the `python-object` |
 | callable | ← a Lisp function; back as the same function |
 | `lisp.Object` proxy | ← any other Lisp object (CLOS instance, structure, symbol …); back as the `eq` object |
 | `lisp.Promise` | ← a Blackbird promise or executor future (async system loaded) |
@@ -800,7 +800,7 @@ capability skip with a message naming it; `host-test` checks the core has no
 
 ## OCI
 
-`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.6.2` (provides
+`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.6.3` (provides
 `python-backend-cffi`, `python-backend-cffi/core`, `python-backend-cffi/sbcl`,
 `python-backend-cffi/ccl`, `python-backend-cffi/ecl`, `python-backend-cffi/abcl`,
 `python-backend-cffi/no-host` and
