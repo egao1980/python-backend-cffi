@@ -168,6 +168,51 @@ dropped when a conversion fails."
                (%py-decref pair))))
       (%py-decref items))))
 
+;;; NumPy scalars: checked only when numpy is already in sys.modules (never
+;;; imported here, so the backend has no numpy dependency). The generic class
+;;; is held once found; a scalar converts through its .item() Python result.
+
+(defvar *numpy-generic-type* nil
+  "Strong reference to numpy.generic once numpy is already imported, else NIL.
+Cleared by STOP-PYTHON.")
+
+(defun %numpy-generic-type ()
+  "numpy.generic when numpy is already in sys.modules, else NIL. Never imports it."
+  (or *numpy-generic-type*
+      (let ((modules (%py-import-get-module-dict)))
+        (unless (cffi:null-pointer-p modules)
+          (cffi:with-foreign-object (result :pointer)
+            (when (plusp (%check-status
+                          (%py-dict-get-item-string-ref modules "numpy" result)))
+              (let ((numpy (cffi:mem-ref result :pointer)))
+                (unwind-protect
+                     (let ((generic (%py-object-get-attr-string numpy "generic")))
+                       (if (cffi:null-pointer-p generic)
+                           (progn (%py-err-clear) nil)
+                           (setf *numpy-generic-type* generic)))
+                  (%py-decref numpy)))))))))
+
+(defun %numpy-scalar-p (type pointer)
+  (let ((generic (%numpy-generic-type)))
+    (and generic
+         (or (cffi:pointer-eq type generic)
+             (let ((answer (%py-object-is-instance pointer generic)))
+               (when (minusp answer)
+                 (%raise-python-error))
+               (= answer 1))))))
+
+(defun %numpy-item-ref (pointer)
+  "New reference to POINTER.item(); POINTER is a numpy.generic scalar."
+  (let ((method (%py-object-get-attr-string pointer "item")))
+    (if (cffi:null-pointer-p method)
+        (%raise-python-error)
+        (unwind-protect
+             (let ((args (%check-new (%py-tuple-new 0))))
+               (unwind-protect
+                    (%check-new (%py-object-call method args (cffi:null-pointer)))
+                 (%py-decref args)))
+          (%py-decref method)))))
+
 (defun python-to-lisp (pointer)
   "The borrowed reference POINTER as a Lisp value (see the table above), or a
 new PYTHON-OBJECT. Under the GIL."
@@ -193,6 +238,10 @@ new PYTHON-OBJECT. Under the GIL."
                 (let ((self (%py-cfunction-get-self pointer)))
                   (and (not (cffi:null-pointer-p self)) (%proxy-pointer-p self))))
            (%proxy-object (%py-cfunction-get-self pointer)))
+          ((%numpy-scalar-p type pointer)
+           (let ((result (%numpy-item-ref pointer)))
+             (unwind-protect (python-to-lisp result)
+               (%py-decref result))))
           (t (%py-incref pointer)
              (wrap-pointer pointer)))))
 
