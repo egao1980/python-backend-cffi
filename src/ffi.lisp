@@ -82,6 +82,8 @@
 ;;; Modules, code
 (defpyfun "PyImport_ImportModule" %py-import-import-module :pointer (name :string))
 (defpyfun "PyImport_AddModuleRef" %py-import-add-module-ref :pointer (name :string))
+
+(defpyfun "PyImport_GetModuleDict" %py-import-get-module-dict :pointer)
 (defpyfun "PyModule_GetDict" %py-module-get-dict :pointer (module :pointer))
 (defpyfun "Py_CompileString" %py-compile-string :pointer (code :string) (file :string) (start :int))
 (defpyfun "PyEval_EvalCode" %py-eval-eval-code :pointer (code :pointer) (globals :pointer) (locals :pointer))

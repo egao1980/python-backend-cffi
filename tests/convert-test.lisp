@@ -9,6 +9,13 @@
 (defun python-type (value)
   (py:py-call (py:py-eval "lambda x: type(x).__name__" :raw t) value))
 
+(deftest conversion-does-not-import-numpy
+  (with-python-test
+    (ok (null (py:py-eval "'numpy' in __import__('sys').modules")))
+    (ok (typep (py:py-eval "object()") 'py:python-object))
+    (ok (null (py:py-eval "'numpy' in __import__('sys').modules"))
+        "converting an unknown object checked sys.modules without importing numpy")))
+
 (deftest scalars
   (with-python-test
     (ok (null (py:py-eval "None")))

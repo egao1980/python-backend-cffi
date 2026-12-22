@@ -145,6 +145,9 @@ before are stale. *STOP-PYTHON-HOOKS* run first."
           (%drain-releases)
           (dolist (dict (list *main-dict* *builtins-dict*))
             (when dict (%py-decref dict)))
+          (when *numpy-generic-type*
+            (%py-decref *numpy-generic-type*)
+            (setf *numpy-generic-type* nil))
           (setf *main-dict* nil *builtins-dict* nil)
           (finalize-interpreter runtime))
         (%forget-lisp-module)

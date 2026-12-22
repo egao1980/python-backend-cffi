@@ -1,15 +1,15 @@
 (defsystem "python-backend-cffi"
-  :version "0.6.1"
+  :version "0.6.2"
   :description "Embedded CPython for Common Lisp through CFFI, in the venv asdf-python made: 3.13, 3.14, 3.15 and free-threaded builds; SBCL, CCL, ECL and ABCL hosts; no C compiler beyond the one ECL has"
   :author "Nikolai Matiushev"
   :license "MIT"
   ;; The core plus the host for the running Lisp (src/host.lisp). A Lisp with
   ;; no host stops in python-backend-cffi/no-host, before the core loads.
   :depends-on ((:feature (:not (:or (:and :sbcl (:or :x86-64 :arm64))
-                                     (:and :ccl (:or :x86-64 :arm64))
-                                     (:and :ecl (:or :x86-64 :x86_64 :arm64 :aarch64))
-                                     :abcl))
-                "python-backend-cffi/no-host")
+                                    (:and :ccl (:or :x86-64 :arm64))
+                                    (:and :ecl (:or :x86-64 :x86_64 :arm64 :aarch64))
+                                :abcl))
+                         "python-backend-cffi/no-host")
                "python-backend-cffi/core"
                (:feature (:and :sbcl (:or :x86-64 :arm64)) "python-backend-cffi/sbcl")
                (:feature (:and :ccl (:or :x86-64 :arm64)) "python-backend-cffi/ccl")
@@ -24,7 +24,7 @@
                         "python-backend-cffi/async"))))
 
 (defsystem "python-backend-cffi/core"
-  :version "0.6.1"
+  :version "0.6.2"
   :description "python-backend-cffi without a host: portable code and the host protocol (src/host.lisp)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -73,7 +73,7 @@
                (:file "component")))
 
 (defsystem "python-backend-cffi/sbcl"
-  :version "0.6.1"
+  :version "0.6.2"
   :description "The SBCL host of python-backend-cffi (x86-64, arm64)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -82,7 +82,7 @@
   :components ((:file "sbcl")))
 
 (defsystem "python-backend-cffi/ccl"
-  :version "0.6.1"
+  :version "0.6.2"
   :description "The CCL host of python-backend-cffi (Clozure CL 1.14, x86-64, arm64)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -91,7 +91,7 @@
   :components ((:file "ccl")))
 
 (defsystem "python-backend-cffi/ecl"
-  :version "0.6.1"
+  :version "0.6.2"
   :description "The ECL host of python-backend-cffi (ECL 26.5, x86-64, arm64): a C shim ECL builds while it compiles"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -100,7 +100,7 @@
   :components ((:file "ecl")))
 
 (defsystem "python-backend-cffi/abcl"
-  :version "0.6.1"
+  :version "0.6.2"
   :description "The ABCL host of python-backend-cffi (ABCL 1.9, JDK 21+, CFFI over JNA 5): no Java source, no build step"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -162,6 +162,7 @@
                (:file "iteration-test")
                (:file "context-test")
                (:file "buffer-test")
+               (:file "numpy-scalar-test")
                (:file "module-test")
                (:file "module-cache-test")
                (:file "class-test")
