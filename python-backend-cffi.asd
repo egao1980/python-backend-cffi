@@ -141,7 +141,7 @@
   ;; One interpreter per process, so one system, run in file order: the core
   ;; suite, the async suite (own package), then the final stop-python.
   :depends-on ("python-backend-cffi" "python-backend-cffi/async"
-               "buffer-protocol" "closer-mop" "cffi" "rove" "bordeaux-threads" "trivial-garbage" "float-features"
+               "buffer-protocol" "closer-mop" "cffi" (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2") "bordeaux-threads" "trivial-garbage" "float-features"
                "event-protocol" "event-protocol/promises" "cl-stack-executors"
                (:version "event-backend-libuv" "0.2.9") "blackbird")
   :pathname "tests"
