@@ -182,7 +182,8 @@ jobs:
   # ros install / ros use there). Skipped when the Mac is away.
   ecl-macos:
     needs: route
-    if: needs.route.outputs.self-hosted == 'true'
+    # Match the ECL opt-in in the reusable Linux workflow.
+    if: vars.ECL_CI == 'true' && needs.route.outputs.self-hosted == 'true'
     runs-on: ${{ fromJSON(needs.route.outputs.map)['macos-latest'] }}
     timeout-minutes: 90
     defaults:
