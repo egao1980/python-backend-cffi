@@ -77,6 +77,10 @@
 (defpyfun "PyObject_GetAttrString" %py-object-get-attr-string :pointer (o :pointer) (name :string))
 (defpyfun "PyObject_SetAttrString" %py-object-set-attr-string :int (o :pointer) (name :string) (v :pointer))
 (defpyfun "PyObject_Call" %py-object-call :pointer (callable :pointer) (args :pointer) (kwargs :pointer))
+
+(defpyfun "PyMethod_New" %py-method-new :pointer (function :pointer) (self :pointer))
+
+(defpyfun "PyEval_GetFrame" %py-eval-get-frame :pointer)
 (defpyfun "PyType_GetFullyQualifiedName" %py-type-get-fully-qualified-name :pointer (type :pointer))
 
 ;;; Modules, code
