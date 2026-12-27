@@ -19,6 +19,22 @@ class PbcBox:
     (ok (equal (py:py-call "str" :none) "None") ":none stays positional")
     (ok (signals (py:py-call "pbc_add" 1 :b) 'py:odd-keyword-arguments))))
 
+;;; #54
+(deftest keyword-names-with-capitals
+  (with-python-test
+    (flet ((names (&rest arguments)
+             (let ((table (apply #'py:py-call "dict" arguments)))
+               (sort (loop for name being the hash-keys of table collect name) #'string<))))
+      (ok (equal (names :|A_ub| 1 :b-ub 2) '("A_ub" "b_ub"))
+          "a name with a lowercase letter goes as written")
+      (ok (equal (names :|maxItems| 1 :|a-b| 2 :|n_1| 3) '("a-b" "maxItems" "n_1")))
+      (ok (equal (names :max-size 1 :|X| 2 :n-1 3) '("max_size" "n_1" "x"))
+          "an all-uppercase name keeps the old rule"))
+    (let ((table (py:py-apply "dict" '() '("X" 1 "C" 2 :|A_eq| 3))))
+      (ok (eql (gethash "X" table) 1) "a string in PY-APPLY goes as written")
+      (ok (eql (gethash "C" table) 2))
+      (ok (eql (gethash "A_eq" table) 3)))))
+
 (deftest import-attr-method
   (with-python-test
     (let ((math (py:py-import "math")))

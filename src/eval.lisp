@@ -208,10 +208,12 @@ Lisp value (converted)."
 ;;; Calls
 
 (defun %keyword-name (keyword)
-  "Python keyword name: :max-size → \"max_size\"; a string stays as it is."
-  (if (stringp keyword)
-      keyword
-      (substitute #\_ #\- (string-downcase (symbol-name keyword)))))
+  "Python keyword name: :max-size → \"max_size\". A name with a lowercase letter
+(:|A_ub|) and a string stay as they are."
+  (let ((name (string keyword)))
+    (if (or (stringp keyword) (some #'lower-case-p name))
+        name
+        (substitute #\_ #\- (string-downcase name)))))
 
 (defun %split-arguments (arguments)
   "→ positional list, keyword plist. Keywords start at the first keyword
@@ -277,7 +279,8 @@ symbol other than :NONE :TRUE :FALSE."
 (defun py-call (callable &rest arguments)
   "Call CALLABLE (a PYTHON-OBJECT, or a name: \"len\", \"math.sqrt\", a
 __main__ global) with ARGUMENTS: positional values, then keyword arguments as
-:NAME value (:max-size → max_size). :NONE :TRUE :FALSE stay positional.
+:NAME value (:max-size → max_size; :|A_ub| → A_ub, as written; an all-capitals
+name such as X needs PY-APPLY and a string). :NONE :TRUE :FALSE stay positional.
 *CONVERT* NIL: the result as a PYTHON-OBJECT."
   (multiple-value-bind (positional keywords) (%split-arguments arguments)
     (let ((convert *convert*))
