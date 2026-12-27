@@ -114,6 +114,10 @@ A string as `object` or `callable` is a name to look up (modules are
 imported on the way), not a `str` value. `:none`, `:true`, `:false` are
 values, so they can be positional.
 
+A call from Lisp runs under a Python frame of `__main__`, so code that
+inspects its caller works: `(py-method df "query" "age > @limit")` in pandas
+finds the `__main__` global `limit`.
+
 ```lisp
 (py:py-apply "max" '(3 9 4))                      ; → 9
 (py:py-apply "sorted" '((3 1 2)) '(:reverse t))   ; → (3 2 1)
@@ -800,7 +804,7 @@ capability skip with a message naming it; `host-test` checks the core has no
 
 ## OCI
 
-`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.6.4` (provides
+`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.6.5` (provides
 `python-backend-cffi`, `python-backend-cffi/core`, `python-backend-cffi/sbcl`,
 `python-backend-cffi/ccl`, `python-backend-cffi/ecl`, `python-backend-cffi/abcl`,
 `python-backend-cffi/no-host` and

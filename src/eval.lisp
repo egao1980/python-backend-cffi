@@ -8,6 +8,8 @@
 (defvar *main-dict* nil "__main__.__dict__.")
 (defvar *builtins-dict* nil "builtins.__dict__.")
 
+(defvar *call-frame* nil "The Python function %CALL-IN-FRAME calls through (strong reference).")
+
 (defun %same-directory-p (a b)
   (flet ((key (x)
            (let ((p (uiop:ensure-directory-pathname
@@ -50,6 +52,7 @@
           (error 'python-init-failed
                  :message (format nil "sys.prefix is ~A, not the venv ~A"
                                   prefix (uiop:native-namestring dir)))))
+      (with-python (setf *call-frame* (%make-call-frame)))
       (%install-lisp-module)
       (%run-python-initializers)
       runtime)))
@@ -143,12 +146,12 @@ before are stale. *STOP-PYTHON-HOOKS* run first."
         (with-float-traps-masked
           (%py-gilstate-ensure)
           (%drain-releases)
-          (dolist (dict (list *main-dict* *builtins-dict*))
+          (dolist (dict (list *main-dict* *builtins-dict* *call-frame*))
             (when dict (%py-decref dict)))
           (when *numpy-generic-type*
             (%py-decref *numpy-generic-type*)
             (setf *numpy-generic-type* nil))
-          (setf *main-dict* nil *builtins-dict* nil)
+          (setf *main-dict* nil *builtins-dict* nil *call-frame* nil)
           (finalize-interpreter runtime))
         (%forget-lisp-module)
         (setf (runtime-state runtime) :finalized)
@@ -244,9 +247,25 @@ symbol other than :NONE :TRUE :FALSE."
       (unless (cffi:null-pointer-p kwargs)
         (%py-decref kwargs)))))
 
+(defun %make-call-frame ()
+  "A Python function that calls its first argument with the others: a frame
+with __main__'s globals. New reference."
+  (%code-pointer "lambda _lisp_function, /, *_lisp_args, **_lisp_kwargs: _lisp_function(*_lisp_args, **_lisp_kwargs)"
+                 +py-eval-input+ nil nil))
+
+(defun %call-in-frame (function positional keywords)
+  "%CALL with a Python frame under FUNCTION: code that inspects its caller
+(sys._getframe, pandas' DataFrame.query) finds __main__ there. A call made
+while Python code runs has its frame already."
+  (if (and *call-frame* (cffi:null-pointer-p (%py-eval-get-frame)))
+      (let ((framed (%check-new (%py-method-new *call-frame* function))))
+        (unwind-protect (%call framed positional keywords)
+          (%py-decref framed)))
+      (%call function positional keywords)))
+
 (defun %call-designator (designator positional keywords)
   (let ((function (%object-ref designator)))
-    (unwind-protect (%call function positional keywords)
+    (unwind-protect (%call-in-frame function positional keywords)
       (%py-decref function))))
 
 (defun %code-pointer (code start globals locals)
@@ -295,7 +314,7 @@ name such as X needs PY-APPLY and a string). :NONE :TRUE :FALSE stay positional.
         (let ((target (%object-ref object)))
           (unwind-protect
                (let ((method (%check-new (%py-object-get-attr-string target name))))
-                 (unwind-protect (%consume (%call method positional keywords) convert)
+                 (unwind-protect (%consume (%call-in-frame method positional keywords) convert)
                    (%py-decref method)))
             (%py-decref target)))))))
 

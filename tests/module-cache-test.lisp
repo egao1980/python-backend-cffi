@@ -171,6 +171,15 @@ not pick the other version), the directories as a fallback, the same fasls."
     #-(or sbcl ccl ecl abcl) (progn evals nil)))
 
 #+abcl
+(defun abcl-jna-jar ()
+  "The jar this image has JNA from. ADD-TO-CLASSPATH leaves java.class.path as
+it was, and a child without JNA downloads it (#66)."
+  (let* ((class (java:jclass "com.sun.jna.Native"))
+         (source (java:jcall "getCodeSource" (java:jcall "getProtectionDomain" class)))
+         (uri (java:jcall "toURI" (java:jcall "getLocation" source))))
+    (java:jcall "getPath" (java:jnew "java.io.File" uri))))
+
+#+abcl
 (defun abcl-java-command ()
   "java, this JVM's options and class path (JNA included), ABCL's main class."
   (let* ((system "java.lang.System")
@@ -182,7 +191,9 @@ not pick the other version), the directories as a fallback, the same fasls."
                    (merge-pathnames "bin/java" (uiop:ensure-directory-pathname home))))
             (loop for i below (java:jcall "size" options)
                   collect (java:jcall "get" options i))
-            (list "-cp" (java:jstatic "getProperty" system "java.class.path")
+            (list "-cp" (concatenate 'string (java:jstatic "getProperty" system "java.class.path")
+                                     (java:jfield "java.io.File" "pathSeparator")
+                                     (abcl-jna-jar))
                   "org.armedbear.lisp.Main"))))
 
 #+ecl

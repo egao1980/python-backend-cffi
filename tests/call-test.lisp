@@ -86,3 +86,25 @@ class PbcBox:
       (ok (equal (py:python-error-type-name c) "json.decoder.JSONDecodeError") "qualified type name"))
     (ok (signals (py:py-call "math.no_such_function") 'py:python-error))
     (ok (signals (py:py-attr "math" "nope") 'py:python-error))))
+
+;;; #55: a call from Lisp has a Python frame under it, __main__'s.
+(deftest caller-frame
+  (with-python-test
+    (py:py-exec "
+import sys
+def pbc_caller(level=1):
+    return sys._getframe(level).f_globals['__name__']
+class PbcCaller:
+    def name(self, *, function=None):
+        return sys._getframe(1).f_globals['__name__'] + (function or '')
+pbc_seen = 41
+")
+    (ok (equal (py:py-call "pbc_caller") "__main__") "py-call")
+    (ok (equal (py:py-call "pbc_caller" :level 1) "__main__") "py-call with a keyword")
+    (ok (equal (py:py-method (py:py-call "PbcCaller") "name") "__main__") "py-method")
+    (ok (equal (py:py-method (py:py-call "PbcCaller") "name" :function "!") "__main__!")
+        "a keyword named function goes through")
+    (ok (eql (py:py-call "eval" "pbc_seen + 1") 42) "builtins that need a frame")
+    (let ((c (handler-case (py:py-call "pbc_caller" 50) (py:python-error (c) c))))
+      (ok (equal (py:python-error-type-name c) "ValueError") "past the last frame"))
+    (ok (eql (py:py-call "int" "12" :base 8) 10) "a call into C")))

@@ -297,7 +297,7 @@ INSTALL-PYTHON-PACKAGE (venv known) and ASDF:RETRY."
     (with-python
       (with-object-pointer (m module)
         (%with-ref (function (%check-new (%py-object-get-attr-string m name)))
-          (%consume (%call function positional keywords) convert))))))
+          (%consume (%call-in-frame function positional keywords) convert))))))
 
 (defun %module-call-spread (binding name arguments)
   "As PY-CALL: ARGUMENTS = positional values, then :keyword value pairs."
