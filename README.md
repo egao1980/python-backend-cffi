@@ -104,9 +104,9 @@ uv-managed Python and fetches it when missing.
 | `(py-eval code &key globals locals raw)` | Value of an expression (namespace `__main__`) |
 | `(py-exec code &key globals locals)` | Run statements |
 | `(py-import name)` | The module object |
-| `(py-call callable &rest args)` | Call by name (`"len"`, `"math.sqrt"`, a `__main__` global) or object. Keywords: `:max-size 1` → `max_size=1` |
+| `(py-call callable &rest args)` | Call by name (`"len"`, `"math.sqrt"`, a `__main__` global) or object. Keywords: `:max-size 1` → `max_size=1`; a name with a lowercase letter goes as written, `:|A_ub|` → `A_ub` |
 | `(py-funcall callable &rest args)` | Positional arguments only (keywords are values) |
-| `(py-apply callable args &optional kwargs)` | `callable(*args, **kwargs)`: `kwargs` a plist or hash table |
+| `(py-apply callable args &optional kwargs)` | `callable(*args, **kwargs)`: `kwargs` a plist or hash table; a string key goes as written, which an all-capitals name needs (`'("X" 1)`: `:x` and `:|X|` are one keyword) |
 | `(py-method object name &rest args)` | Call a method |
 | `(py-attr object name &key raw)`, `(setf py-attr)` | Attributes |
 
@@ -800,7 +800,7 @@ capability skip with a message naming it; `host-test` checks the core has no
 
 ## OCI
 
-`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.6.3` (provides
+`ghcr.io/egao1980/cl-systems/python-backend-cffi:0.6.4` (provides
 `python-backend-cffi`, `python-backend-cffi/core`, `python-backend-cffi/sbcl`,
 `python-backend-cffi/ccl`, `python-backend-cffi/ecl`, `python-backend-cffi/abcl`,
 `python-backend-cffi/no-host` and
